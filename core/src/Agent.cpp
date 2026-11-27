@@ -87,7 +87,8 @@ Agent::Agent(const AgentConfig& config, QObject* parent)
     m_record.systemPrompt = m_config.systemPrompt;
     m_record.spawnedAtMs  = m_spawnedAtMs;
 
-    setUsageAppTag(QStringLiteral("agent:") + m_config.name);
+    // The application stays the usage "app"; the agent is recorded beside it.
+    setUsageAgentTag(m_config.name);
 
     if (m_config.accessTokenProvider)
         setAccessTokenProvider(m_config.accessTokenProvider);

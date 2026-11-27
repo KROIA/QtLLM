@@ -1545,6 +1545,16 @@ void Client::setUsageAppTag(const QString& tag)
     m_usageAppTag = tag;
 }
 
+void Client::setUsageAgentTag(const QString& tag)
+{
+    m_usageAgentTag = tag;
+}
+
+QString Client::usageAgentTag() const
+{
+    return m_usageAgentTag;
+}
+
 QString Client::usageAppTag() const
 {
     if (!m_usageAppTag.isEmpty())
@@ -1565,6 +1575,7 @@ void Client::recordSample(const UsageStats& stats)
     sample.model                    = m_currentModel;
     sample.provider                 = m_currentProvider;
     sample.app                      = usageAppTag();
+    sample.agent                    = usageAgentTag();
     sample.inputTokens              = stats.inputTokens;
     sample.outputTokens             = stats.outputTokens;
     sample.cacheReadInputTokens     = stats.cacheReadInputTokens;
@@ -1619,7 +1630,7 @@ QJsonObject Client::exportConversation() const
             continue;
         // The history is shared process-wide; background agents and other
         // clients record into it too. This export is about this conversation.
-        if (s.app != usageAppTag())
+        if (s.app != usageAppTag() || s.agent != usageAgentTag())
             continue;
         QJsonObject turn;
         turn["timestamp"]                = QDateTime::fromMSecsSinceEpoch(s.timestampMsEpoch).toString(Qt::ISODateWithMs);
@@ -1627,6 +1638,8 @@ QJsonObject Client::exportConversation() const
         turn["model"]                    = s.model;
         turn["provider"]                 = s.provider;
         turn["app"]                      = s.app;
+        if (!s.agent.isEmpty())
+            turn["agent"]                = s.agent;
         turn["inputTokens"]              = s.inputTokens;
         turn["outputTokens"]             = s.outputTokens;
         turn["cacheReadInputTokens"]     = s.cacheReadInputTokens;

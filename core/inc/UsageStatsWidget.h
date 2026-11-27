@@ -9,6 +9,8 @@
 #include <QScrollBar>
 #include <QPointer>
 #include <QMap>
+#include <QSet>
+#include <QGridLayout>
 
 namespace QtLLM {
 
@@ -31,6 +33,10 @@ struct ChartBucket
     QMap<QString, qint64> perModel;
 
     double costUsd = 0.0;
+    // Running sum of costUsd from the start of the selected range up to and
+    // including this bucket (computed before zoom clipping, so a zoomed view
+    // still shows the total since the range start).
+    double cumulativeCostUsd = 0.0;
     qint64 totalTokens() const { return uncachedInput + cacheRead + cacheWrite + output; }
 };
 
@@ -67,6 +73,8 @@ public:
 protected:
     void paintEvent(QPaintEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
+    void mousePressEvent(QMouseEvent* event) override;
+    void mouseReleaseEvent(QMouseEvent* event) override;
     void leaveEvent(QEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
     void showEvent(QShowEvent* event) override;
@@ -77,6 +85,7 @@ private slots:
     void onColourByChanged(int index);
     void onModelFilterChanged(int index);
     void onAppFilterChanged(int index);
+    void onAgentFilterChanged(int index);
     void onSampleAppended(const QtLLM::UsageSample& sample);
     void onCopyCsv();
     void onChartTypeChanged(int index);
@@ -90,6 +99,7 @@ private:
     void rebuildData();
     void rebuildModelFilter();
     void rebuildAppFilter();
+    void rebuildAgentFilter();
     QVector<UsageSample> filteredSamples() const;
     QVector<ChartBucket> buildBuckets(const QVector<UsageSample>& samples) const;
     QVector<ModelSummary> buildSummaries(const QVector<UsageSample>& samples) const;
@@ -100,12 +110,50 @@ private:
     void paintLegend(QPainter& p, const QRect& area);
     void paintSummaryTiles(QPainter& p, const QRect& area);
     void paintTooltip(QPainter& p);
+    void paintCostLegend(QPainter& p, const QRect& area);
+
+    // Clickable legend entry (checkbox, colour swatch, label), laid out in a
+    // vertical column on the left of a chart.
+    struct LegendHit
+    {
+        enum Kind { Category, Model, OtherModels, CostPerBucket, CostCumulative };
+        QRect rect;
+        Kind  kind;
+        int   index;
+    };
+    int paintLegendTitle(QPainter& p, const QRect& area, const QString& title);
+    int paintLegendEntry(QPainter& p, const QRect& area, int y, const QString& label,
+                         const QColor& colour, bool checked, bool lineSwatch,
+                         LegendHit::Kind kind, int index);
+
+    // Token Y axis: grid, sub grid and labels. Returns the axis maximum.
+    qint64 paintTokenAxis(QPainter& p, const QRect& area, const QRect& plotArea, qint64 rawMax);
+    static qint64 tokenAxisStep(qint64 rawMax, int plotHeight);
+
+    const LegendHit* legendHitAt(const QPoint& pos) const;
+    void toggleLegendEntry(const LegendHit& hit);
+
+    // Series visibility (token chart legend checkboxes)
+    bool   isModelVisible(int modelIndex) const;
+    qint64 visibleTokens(const ChartBucket& b) const;
+
+    // Summary tile text and the tile height needed to show it fully.
+    static QString summaryText(const ModelSummary& ms);
+    int summaryTileHeight(int tileWidth) const;
+    int summaryTileWidth(int areaWidth) const;
 
     void updateScrollBar();
+
+    // Zoom/pan helpers
+    bool isZoomed() const;
+    bool isPanArea(const QPoint& pos) const;
+    void panViewTo(qint64 newStartMs);  // keeps the view span, clamps to the data range
 
     // Colour helpers
     QColor categoryColour(int index) const;  // 0=uncached, 1=cacheRead, 2=cacheWrite, 3=output
     QColor modelColour(int index) const;
+    QColor costColour() const;
+    QColor cumulativeCostColour() const;
     bool   isDark() const;
 
     static QString humanTokens(qint64 tokens);
@@ -116,6 +164,9 @@ private:
     QRect m_costChartRect;
     QRect m_legendRect;
     QRect m_tilesRect;
+    QRect m_costLegendRect;
+    QVector<LegendHit> m_legendHits;   // rebuilt on every paint
+    static constexpr int kLegendColumnWidth = 130;
 
     // Data
     QPointer<UsageHistory> m_history;  // owned by a Client that may die first
@@ -130,6 +181,8 @@ private:
     QComboBox*   m_colourByCombo    = nullptr;
     QComboBox*   m_modelFilterCombo = nullptr;
     QComboBox*   m_appFilterCombo   = nullptr;
+    QComboBox*   m_agentFilterCombo = nullptr;
+    QGridLayout* m_controlsLayout   = nullptr;
     QPushButton* m_copyCsvBtn       = nullptr;
     QScrollBar*  m_scrollBar        = nullptr;
 
@@ -139,14 +192,26 @@ private:
     ColourBy  m_colourBy  = ColourBy::Category;
     QString   m_modelFilter;  // empty = all
     QString   m_appFilter;    // empty = all
+    QString   m_agentFilter;            // "" = the app's own client (when set)
+    bool      m_agentFilterSet = false; // false = all agents and the app itself
     int       m_hoverBucket = -1;
     QPoint    m_hoverPos;
     bool      m_darkOverride  = false;
     bool      m_darkExplicit  = false;
+    bool      m_showCostPerBucket  = true;  // cost chart series visibility
+    bool      m_showCostCumulative = true;
+    bool      m_categoryVisible[4] = { true, true, true, true };  // token chart, Category mode
+    QSet<QString> m_hiddenModels;       // token chart, Model mode
+    bool      m_showOtherModels = true;  // models past the colour palette
 
     // Zoom/pan: visible time window (0 = show all / no zoom)
     qint64 m_viewStartMs = 0;
     qint64 m_viewEndMs   = 0;
+
+    // Click-and-drag panning of the zoomed window
+    bool   m_dragging        = false;
+    int    m_dragStartX      = 0;
+    qint64 m_dragStartViewMs = 0;
 
     // Full data-range buckets (before view clipping)
     QVector<ChartBucket> m_allBuckets;

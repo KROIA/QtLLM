@@ -403,11 +403,15 @@ public:
     UsageHistory* usageHistory();
 
     // Identifies the producer of recorded usage samples, i.e. UsageSample::app.
-    // Defaults to QCoreApplication::applicationName(). Agent sets it to
-    // "agent:<name>" so background spend is separable from chat spend in the
-    // usage statistics, which already filter by this field.
+    // Defaults to QCoreApplication::applicationName().
     void setUsageAppTag(const QString& tag);
     QString usageAppTag() const;
+
+    // Recorded as UsageSample::agent. Empty (the default) for an application's
+    // own client; Agent sets its name so background spend is separable from
+    // chat spend inside the same application in the usage statistics.
+    void setUsageAgentTag(const QString& tag);
+    QString usageAgentTag() const;
 
     // Asynchronously fetch available models from the current provider.
     // Results arrive via modelsAvailable().
@@ -532,6 +536,7 @@ private:
     Provider                      m_provider = Provider::Claude;
     QString                       m_systemPrompt;
     QString                       m_usageAppTag;   // empty = fall back to the application name
+    QString                       m_usageAgentTag; // empty = not an agent
     ToolConsentHandler            m_consentHandler;
     ContextWindowResolver         m_contextWindowResolver;
     AccessTokenProvider           m_accessTokenProvider;

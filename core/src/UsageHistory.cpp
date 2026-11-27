@@ -132,6 +132,7 @@ void UsageHistory::loadFromFile() const
         samples.append(s);
     }
     file.close();
+    migrateLegacyAgentSamples(samples);
 
     // Rotation: rewrite only when something aged out, so a normal start never
     // touches a file other processes may be appending to.
@@ -220,6 +221,39 @@ QStringList UsageHistory::distinctApps() const
     return result;
 }
 
+QStringList UsageHistory::distinctAgents(const QString& app) const
+{
+    QSet<QString> seen;
+    QStringList result;
+    for (const UsageSample& s : store().samples) {
+        if (s.agent.isEmpty() || (!app.isEmpty() && s.app != app))
+            continue;
+        if (!seen.contains(s.agent)) {
+            seen.insert(s.agent);
+            result.append(s.agent);
+        }
+    }
+    return result;
+}
+
+// Before UsageSample::agent existed, an Agent recorded app = "agent:<name>",
+// which made every agent look like an application of its own. Such samples
+// get their agent name back, and the application whose own sample came last
+// before them (agents run inside an application session) as their app.
+void UsageHistory::migrateLegacyAgentSamples(QVector<UsageSample>& samples)
+{
+    static const QString legacyPrefix = QStringLiteral("agent:");
+    QString lastApp;
+    for (UsageSample& s : samples) {
+        if (s.agent.isEmpty() && s.app.startsWith(legacyPrefix)) {
+            s.agent = s.app.mid(legacyPrefix.size());
+            s.app   = lastApp.isEmpty() ? QStringLiteral("unknown") : lastApp;
+        } else if (s.agent.isEmpty()) {
+            lastApp = s.app;
+        }
+    }
+}
+
 qint64 UsageHistory::earliestTimestamp() const
 {
     const QVector<UsageSample>& samples = store().samples;
@@ -254,6 +288,8 @@ QJsonObject UsageHistory::sampleToJson(const UsageSample& s)
     obj["model"]        = s.model;
     obj["provider"]     = s.provider;
     obj["app"]          = s.app;
+    if (!s.agent.isEmpty())
+        obj["agent"]    = s.agent;
     obj["in"]           = s.inputTokens;
     obj["out"]          = s.outputTokens;
     obj["cache_read"]   = s.cacheReadInputTokens;
@@ -271,6 +307,7 @@ UsageSample UsageHistory::sampleFromJson(const QJsonObject& obj)
     s.model                    = obj["model"].toString();
     s.provider                 = obj["provider"].toString();
     s.app                      = obj["app"].toString();
+    s.agent                    = obj["agent"].toString();
     s.inputTokens              = obj["in"].toInt();
     s.outputTokens             = obj["out"].toInt();
     s.cacheReadInputTokens     = obj["cache_read"].toInt();

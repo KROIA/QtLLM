@@ -175,7 +175,9 @@ private:
         TEST_START;
 
         QtLLM::Agent agent(makeConfig("tagger"));
-        TEST_ASSERT_EQUAL(agent.usageAppTag(), QString("agent:tagger"));
+        // The agent is recorded beside the application, not as one.
+        TEST_ASSERT_EQUAL(agent.usageAgentTag(), QString("tagger"));
+        TEST_ASSERT(!agent.usageAppTag().startsWith("agent:"));
     }
 
 

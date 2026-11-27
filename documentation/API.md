@@ -159,7 +159,8 @@ Execution order per tool call: **call cap → validation → consent → handler
 |---|---|
 | `usageStats()` | `UsageStats` snapshot from the most recently completed turn |
 | `usageHistory()` | Pointer to the persistent per-turn [`UsageHistory`](#qtllmusagehistory) (JSONL-backed) |
-| `setUsageAppTag(QString)` / `usageAppTag()` | Producer name recorded in `UsageSample::app`. Defaults to the application name; [`Agent`](#qtllmagent) sets `"agent:<name>"` so background spend is separable in the usage charts |
+| `setUsageAppTag(QString)` / `usageAppTag()` | Producer name recorded in `UsageSample::app`. Defaults to the application name |
+| `setUsageAgentTag(QString)` / `usageAgentTag()` | Recorded in `UsageSample::agent`. Empty for an application's own client; [`Agent`](#qtllmagent) sets its name, so the usage charts can show its spend per agent inside the application |
 | `fetchAvailableModels()` | Async model list from the current provider; results via `modelsAvailable()` |
 | `contextBreakdown()` | [`ContextBreakdown`](#qtllmcontextbreakdown) of the next request: system prompt, tools, messages, the context window and the provider's exact count once it has arrived. Reads cached state only, cheap to call from a UI slot connected to `contextChanged()` |
 | `setContextWindowResolver(ContextWindowResolver)` | Your own source for the model's context window size; wins over the provider's answer and the built-in table. Return `<= 0` to fall through. `nullptr` resets. GUI thread only |
@@ -871,6 +872,7 @@ All instances in a process share one in-memory store per file: the file is parse
 | `earliestTimestamp()` | Epoch ms of the earliest sample, or 0 |
 | `sessionStartMs()` | Epoch ms at which this instance was constructed |
 | `distinctModels()` / `distinctApps()` | Filter values seen in the history |
+| `distinctAgents(app = {})` | Agent names recorded inside `app` (inside any app when empty). Samples from before `UsageSample::agent` existed (`app = "agent:<name>"`) are moved on load to the app that recorded just before them |
 | `reload()` / `clear()` | Re-read / wipe the backing file |
 | signal `sampleAppended(UsageSample)` | Live update hook for charts |
 

@@ -42,6 +42,10 @@ public:
     // Distinct application names across all samples.
     QStringList distinctApps() const;
 
+    // Distinct agent names (UsageSample::agent, non-empty) recorded within the
+    // given application, or within any application when app is empty.
+    QStringList distinctAgents(const QString& app = QString()) const;
+
     // Epoch of the earliest sample, or 0.
     qint64 earliestTimestamp() const;
 
@@ -67,6 +71,7 @@ private:
     void loadFromFile() const;
     static QJsonObject sampleToJson(const UsageSample& s);
     static UsageSample sampleFromJson(const QJsonObject& obj);
+    static void migrateLegacyAgentSamples(QVector<UsageSample>& samples);
     QString defaultFilePath() const;
 
     UsageHistoryStore*   m_store = nullptr;

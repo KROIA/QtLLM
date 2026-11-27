@@ -12,6 +12,7 @@ struct QT_LLM_API UsageSample
     QString model;                         // model id this turn ran on
     QString provider;                      // "claude" | "ollama"
     QString app;                           // producing application name
+    QString agent;                         // Agent that ran the turn inside that app; empty = the app's own client
     int     inputTokens              = 0;  // uncached input (Anthropic usage.input_tokens)
     int     outputTokens             = 0;
     int     cacheReadInputTokens     = 0;
