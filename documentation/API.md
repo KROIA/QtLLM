@@ -731,6 +731,20 @@ The **Agents** tab is a read-only view of every live [`Agent`](#qtllmagent) in t
 
 ---
 
+## Translations
+
+The library's own texts (settings window buttons, Agents tab, interview cards, speech bubbles, permission prompts) come translated. German is built in. The translations are compiled into the library, and when the `QCoreApplication` is constructed the library installs the one for `QLocale()` by itself: an application has nothing to load or deploy. With the system in German, the settings window shows **Anwenden**, **Anwenden und schließen**, **Abbrechen**. Its buttons are always in that order: Apply, Apply and close, Cancel.
+
+| Function | Description |
+|---|---|
+| `QtLLM::loadTranslations(QLocale = QLocale())` | Switch the library's language later, e.g. after the application changed its own at runtime. Replaces the translator the library installed. A locale with no translation (English among them) leaves the texts in English. Returns whether one was found. Call from the GUI thread. Widgets already built keep their texts |
+
+Choosing the language with `QLocale::setDefault()` before the `QApplication` is constructed works too. Qt's standard buttons, such as the Yes / No of a message box, come from Qt's own translation, which the application loads (`qtbase_de.qm`).
+
+Adding a language: copy `core/translations/QtLLM_de.ts` to `QtLLM_<lang>.ts`, translate it with Qt Linguist, rebuild. After changing texts in the code, refresh the `.ts` files with `lupdate -no-obsolete -locations none core/src core/inc -ts core/translations/QtLLM_de.ts`.
+
+---
+
 ## `QtLLM::ToolSettingsWidget`
 
 The tools of a client, grouped, with a check box each. The Settings dialog's **Tools** tab is one; an application with its own settings window embeds another (example under [Who decides about a tool](#who-decides-about-a-tool)). Tools the application locked with `Client::setToolUserConfigurable(name, false)` are shown greyed out, or left out with `setLockedToolsVisible(false)`.

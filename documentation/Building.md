@@ -8,6 +8,7 @@
 | OpenSSL | 1.1.1 for Qt 5, 3.x for Qt 6 | Run-time DLLs only, for https. The Qt Maintenance Tool installs them (Developer and Designer Tools > OpenSSL Toolkit), or [slproweb.com](https://slproweb.com/products/Win32OpenSSL.html) |
 | CMake | 3.20+ | Bundled with Visual Studio 2022 |
 | MSVC | 2019 / 2022 | Visual Studio with "Desktop development with C++" workload |
+| Qt LinguistTools | same as Qt | Part of every Qt install (`lrelease`). Compiles the library's translations; without it the library builds English only, with a CMake warning |
 
 ### OpenSSL
 

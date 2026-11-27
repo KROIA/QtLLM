@@ -27,6 +27,7 @@
 #include "tests/TST_AgentMessaging.h"
 #include "tests/TST_SettingsPolicy.h"
 #include "tests/TST_OAuth2Session.h"
+#include "tests/TST_Translations.h"
 #if QTLLM_HAS_SCRIPTING
 #include "tests/TST_Scripting.h"
 #include "tests/TST_ScriptsWidget.h"

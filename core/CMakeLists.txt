@@ -56,6 +56,42 @@ unset(_ver_h_in)
 
 ## USER_SECTION_START 2
 
+# Translations: each translations/QtLLM_<lang>.ts is compiled to QtLLM_<lang>.qm
+# at build time and embedded in the library as ":/QtLLM/translations/...".
+# The library installs the matching one itself when the application starts
+# (Translations.cpp), so a consumer has nothing to load or deploy.
+# Without Qt's LinguistTools the library builds without them and stays English.
+file(GLOB QTLLM_TS_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/translations/*.ts")
+if(QT_ENABLE AND QTLLM_TS_FILES)
+    find_package(${QT_PACKAGE_NAME} QUIET COMPONENTS LinguistTools)
+endif()
+if(QT_ENABLE AND QTLLM_TS_FILES AND ${QT_PACKAGE_NAME}LinguistTools_FOUND)
+    set_source_files_properties(${QTLLM_TS_FILES} PROPERTIES
+        OUTPUT_LOCATION "${CMAKE_CURRENT_BINARY_DIR}/translations")
+    qt_add_translation(QTLLM_QM_FILES ${QTLLM_TS_FILES})
+
+    # The .qrc lists the generated .qm files; written only when it changes so
+    # rcc does not rerun on every configure.
+    set(_qrc_content "<RCC>\n    <qresource prefix=\"/QtLLM/translations\">\n")
+    foreach(_qm IN LISTS QTLLM_QM_FILES)
+        get_filename_component(_qm_name "${_qm}" NAME)
+        string(APPEND _qrc_content "        <file alias=\"${_qm_name}\">${_qm}</file>\n")
+    endforeach()
+    string(APPEND _qrc_content "    </qresource>\n</RCC>\n")
+    set(QTLLM_TRANSLATIONS_QRC "${CMAKE_CURRENT_BINARY_DIR}/QtLLM_translations.qrc")
+    file(CONFIGURE OUTPUT "${QTLLM_TRANSLATIONS_QRC}" CONTENT "${_qrc_content}" @ONLY)
+    unset(_qrc_content)
+
+    # One target builds the .qm files; every library profile depends on it
+    # (USER_SECTION 3) rather than each listing them, which would run the
+    # lrelease rule twice in parallel.
+    add_custom_target(${LIBRARY_NAME}_translations DEPENDS ${QTLLM_QM_FILES} SOURCES ${QTLLM_TS_FILES})
+    list(APPEND SOURCES "${QTLLM_TRANSLATIONS_QRC}")
+    list(APPEND USER_SPECIFIC_DEFINES QTLLM_HAS_TRANSLATIONS)
+elseif(QT_ENABLE AND QTLLM_TS_FILES)
+    message(WARNING "${QT_PACKAGE_NAME}LinguistTools not found: QtLLM is built without its translations.")
+endif()
+
 ## USER_SECTION_END
 
 if(QT_ENABLE)
@@ -181,6 +217,11 @@ endforeach()
 ## USER_SECTION_START 3
 ## Place per-target modifications here using ${LIBRARY_NAME}_<profile> target names,
 ## e.g.:  target_compile_options(${LIBRARY_NAME}_shared PRIVATE ...)
+if(TARGET ${LIBRARY_NAME}_translations)
+    foreach(profile IN LISTS PROFILES)
+        add_dependencies(${LIBRARY_NAME}_${profile} ${LIBRARY_NAME}_translations)
+    endforeach()
+endif()
 ## USER_SECTION_END
 
 ## USER_SECTION_START 4

@@ -8,6 +8,7 @@
 #include "Tool.h"
 #include "ContextUsageBar.h"
 #include "AgentsWidget.h"
+#include "TranslationsInternal.h"
 #if SH_LIBRARY_AVAILABLE == 1
 #include "ScriptEngine.h"
 #include "ScriptsWidget.h"
@@ -48,6 +49,7 @@ namespace QtLLM
     SettingsDialog::SettingsDialog(QWidget* parent)
         : QDialog(parent)
     {
+        ensureTranslations();  // keeps the translations linked in a static build
         setupUI();
         updateFieldVisibility();
     }

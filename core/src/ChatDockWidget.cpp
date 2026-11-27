@@ -22,6 +22,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include "Client.h"
+#include "TranslationsInternal.h"
 
 // Resources compiled into a STATIC library are not auto-registered — the
 // consuming app must initialise them. Must live at global scope (the generated
@@ -108,6 +109,7 @@ namespace QtLLM
         : QDockWidget(parent)
     {
         qtllmInitResources();  // register :/icons/* (needed when linked statically)
+        ensureTranslations();  // keeps the translations linked in a static build
 
         // Default the user bubble label to the OS username (the consumer can
         // override with setUserName(), e.g. an application-specific account name,

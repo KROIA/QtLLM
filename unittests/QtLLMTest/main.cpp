@@ -29,6 +29,10 @@ int main(int argc, char* argv[])
 	setvbuf(stdout, nullptr, _IONBF, 0);
 
 	QApplication app(argc, argv);
+	// The library loads its translation for the system language by itself;
+	// the tests find widgets by their English texts, so the run is pinned to
+	// English whatever the machine's language.
+	QtLLM::loadTranslations(QLocale(QLocale::English));
 
 	QtLLM::LibraryInfo::printInfo();
 

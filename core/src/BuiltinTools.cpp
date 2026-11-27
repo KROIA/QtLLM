@@ -335,13 +335,13 @@ bool filesystemAccessAllowed(QWidget* parent, FsAccess access,
 
     QMessageBox box(parent);
     box.setIcon(QMessageBox::Question);
-    box.setWindowTitle(QObject::tr("Allow filesystem access?"));
-    box.setText(QObject::tr("The assistant requests filesystem access:"));
+    box.setWindowTitle(QCoreApplication::translate("QtLLM::BuiltinTools", "Allow filesystem access?"));
+    box.setText(QCoreApplication::translate("QtLLM::BuiltinTools", "The assistant requests filesystem access:"));
     box.setInformativeText(description);
     QCheckBox* remember = new QCheckBox(
         access == FsAccess::Write
-            ? QObject::tr("Allow file writes for the rest of this session")
-            : QObject::tr("Allow file reads for the rest of this session"),
+            ? QCoreApplication::translate("QtLLM::BuiltinTools", "Allow file writes for the rest of this session")
+            : QCoreApplication::translate("QtLLM::BuiltinTools", "Allow file reads for the rest of this session"),
         &box);
     box.setCheckBox(remember);
     box.setStandardButtons(QMessageBox::Yes | QMessageBox::No);
@@ -376,7 +376,7 @@ void registerListDirectory(Client* client, QWidget* dialogParent, bool confirm)
     QPointer<QWidget> parent(dialogParent);
     client->registerTool(tool, [parent, confirm](const QJsonObject& args) -> QJsonObject {
         if (confirm && !filesystemAccessAllowed(parent, FsAccess::Read,
-                QObject::tr("List directory:\n%1").arg(args["path"].toString())))
+                QCoreApplication::translate("QtLLM::BuiltinTools", "List directory:\n%1").arg(args["path"].toString())))
             return toolError("user declined");
         QDir dir(args["path"].toString());
         if (!dir.exists())
@@ -439,7 +439,7 @@ void registerReadTextFile(Client* client, QWidget* dialogParent, bool confirm)
     client->registerTool(tool, [parent, confirm](const QJsonObject& args) -> QJsonObject {
         const QString path = args["path"].toString();
         if (confirm && !filesystemAccessAllowed(parent, FsAccess::Read,
-                QObject::tr("Read file:\n%1").arg(path)))
+                QCoreApplication::translate("QtLLM::BuiltinTools", "Read file:\n%1").arg(path)))
             return toolError("user declined");
         QFile file(path);
         if (!file.exists())
@@ -489,9 +489,9 @@ void registerWriteTextFile(Client* client, QWidget* dialogParent, bool confirm)
     client->registerTool(tool, [parent, confirm](const QJsonObject& args) -> QJsonObject {
         const QString path = args["path"].toString();
         if (confirm && !filesystemAccessAllowed(parent, FsAccess::Write,
-                QObject::tr("%1 file:\n%2")
-                    .arg(args.value("append").toBool(false) ? QObject::tr("Append to")
-                                                            : QObject::tr("Write"))
+                QCoreApplication::translate("QtLLM::BuiltinTools", "%1 file:\n%2")
+                    .arg(args.value("append").toBool(false) ? QCoreApplication::translate("QtLLM::BuiltinTools", "Append to")
+                                                            : QCoreApplication::translate("QtLLM::BuiltinTools", "Write"))
                     .arg(path)))
             return toolError("user declined");
         QIODevice::OpenMode mode = QIODevice::WriteOnly | QIODevice::Text;
