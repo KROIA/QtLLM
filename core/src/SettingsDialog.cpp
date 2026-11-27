@@ -279,11 +279,18 @@ namespace QtLLM
 
         mainLayout->addWidget(m_tabWidget, 1);
 
-        m_buttonBox = new QDialogButtonBox(QDialogButtonBox::Apply | QDialogButtonBox::Ok
-                                           | QDialogButtonBox::Cancel, this);
-        m_buttonBox->button(QDialogButtonBox::Ok)->setText(tr("Apply and close"));
-        m_buttonBox->button(QDialogButtonBox::Apply)->setDefault(true);
-        m_buttonBox->button(QDialogButtonBox::Apply)->setFocus();
+        // Own buttons, not standard ones: a standard button takes its text from
+        // Qt's translation catalog, "Apply and close" from ours, so with a Qt
+        // translator loaded they came out in two languages. All three are tr()
+        // here, in one context, so one translation covers them. All three in
+        // ActionRole: the box keeps that role in insertion order on every
+        // platform, so the order is Apply, Apply and close, Cancel everywhere.
+        m_buttonBox = new QDialogButtonBox(this);
+        QPushButton* applyButton = m_buttonBox->addButton(tr("Apply"), QDialogButtonBox::ActionRole);
+        QPushButton* applyCloseButton = m_buttonBox->addButton(tr("Apply and close"), QDialogButtonBox::ActionRole);
+        QPushButton* cancelButton = m_buttonBox->addButton(tr("Cancel"), QDialogButtonBox::ActionRole);
+        applyButton->setDefault(true);
+        applyButton->setFocus();
         mainLayout->addWidget(m_buttonBox);
 
         // Stable names: how GUI tests and widget-addressing tools find these.
@@ -300,9 +307,9 @@ namespace QtLLM
         m_fontSizeSpinBox->setObjectName("qtllm_fontSizeSpin");
         m_showToolCallsCheck->setObjectName("qtllm_showToolCallsCheck");
         m_tabWidget->setObjectName("qtllm_settingsTabs");
-        m_buttonBox->button(QDialogButtonBox::Apply)->setObjectName("qtllm_applyButton");
-        m_buttonBox->button(QDialogButtonBox::Ok)->setObjectName("qtllm_applyCloseButton");
-        m_buttonBox->button(QDialogButtonBox::Cancel)->setObjectName("qtllm_cancelButton");
+        applyButton->setObjectName("qtllm_applyButton");
+        applyCloseButton->setObjectName("qtllm_applyCloseButton");
+        cancelButton->setObjectName("qtllm_cancelButton");
 
         connect(m_providerCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
                 this, &SettingsDialog::onProviderChanged);
@@ -310,13 +317,13 @@ namespace QtLLM
             emit detectModelsRequested();   // back-compat: apps may still react to this
             fetchModelsForCurrentProvider();
         });
-        connect(m_buttonBox->button(QDialogButtonBox::Apply), &QPushButton::clicked,
+        connect(applyButton, &QPushButton::clicked,
                 this, &SettingsDialog::onApply);
-        connect(m_buttonBox->button(QDialogButtonBox::Ok), &QPushButton::clicked, this, [this]() {
+        connect(applyCloseButton, &QPushButton::clicked, this, [this]() {
             if (onApply())
                 accept();
         });
-        connect(m_buttonBox, &QDialogButtonBox::rejected,
+        connect(cancelButton, &QPushButton::clicked,
                 this, &QDialog::reject);
         // Cancel, Esc or the window's close button: the pending switches go.
 #if SH_LIBRARY_AVAILABLE == 1
