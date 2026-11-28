@@ -309,7 +309,7 @@ QRect GuideOverlay::itemRect(const QString& id) const
     return r.toRect();
 }
 
-QString GuideOverlay::highlight(QWidget* target, const QColor& color, const OverlayAnimation& animation, int durationMs)
+QString GuideOverlay::highlight(const UiAnchor& target, const QColor& color, const OverlayAnimation& animation, int durationMs)
 {
     OverlayItem item;
     item.anchor = target;

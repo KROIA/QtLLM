@@ -1,5 +1,6 @@
 #pragma once
 #include "QtLLM_base.h"
+#include "UiAnchor.h"
 #include <QJsonArray>
 #include <QList>
 #include <QMap>
@@ -22,20 +23,27 @@ class QVBoxLayout;
 namespace QtLLM
 {
 
-// A text box with a tail pointing at a widget (or a fixed point) of its
-// window. Child of the target's window; unlike GuideOverlay it takes mouse
-// input: drag the body to move it (the tail stays on the target), x closes it.
-// Follows the target on resize / move unless the user dragged it, hides while
-// the target is hidden and deletes itself when the target is destroyed.
-// Owner thread only.
+// A text box with a tail pointing at a target of its window: a widget, or a
+// cell, tab, text range, point... in it (UiAnchor), or a fixed point. Child of
+// the target's window; unlike GuideOverlay it takes mouse input: drag the body
+// to move it (the tail stays on the target), x closes it. Hides while the
+// target is hidden or scrolled away, deletes itself when the target is gone
+// for good (destroyed, a followed row removed).
+//
+// target.clip (default): the bubble belongs to the target's view. It is placed
+// inside the view, moves with the target while scrolling cuts it, and is cut
+// at the view's edges like the content. Too big for the view, it floats.
+// target.clip = false: it floats - stays whole inside the window, the tail on
+// the visible part of the target. A dragged bubble keeps its offset from the
+// target. Owner thread only.
 class QT_LLM_API SpeechBubble : public QWidget
 {
     Q_OBJECT
 public:
     enum class Placement { Auto, Right, Below, Left, Above };
 
-    // target must not be null. text may be rich text. number > 0 shows a numbered badge.
-    SpeechBubble(QWidget* target, const QString& text, const QString& title = QString(),
+    // target.widget must not be null. text may be rich text. number > 0 shows a numbered badge.
+    SpeechBubble(const UiAnchor& target, const QString& text, const QString& title = QString(),
                  int number = 0, Placement placement = Placement::Auto);
     // Anchored to a fixed point in window coordinates of anyWidgetInWindow's window.
     SpeechBubble(QWidget* anyWidgetInWindow, const QPoint& point, const QString& text,
@@ -52,8 +60,9 @@ public:
     Placement placement() const;
     void setPlacement(Placement placement);
     QWidget* target() const;
-    // Points the bubble at another widget of the same window and places it anew.
-    void setTarget(QWidget* target);
+    UiAnchor anchor() const;
+    // Points the bubble at another target in the same window and places it anew.
+    void setTarget(const UiAnchor& target);
     // Extra controls under the text (tour buttons); the bubble takes ownership.
     void setFooter(QWidget* footer);
     bool isUserMoved() const;
@@ -84,15 +93,23 @@ protected:
 private:
     void init(QWidget* window, const QString& text, const QString& title, int number, Placement placement);
     void updateContent();
-    QRect placeBox(const QSize& size) const;
+    QRect placeBox(const QSize& size, const QRect& area) const;
     QRect windowArea() const;
     QPoint computeTip(const QRect& box) const;
+    QRect viewArea() const;
     QPainterPath shapePath(const QPoint& origin) const;
     void applyGeometry();
 
     QString m_id;
-    QPointer<QWidget> m_target;
+    UiAnchor m_anchor;
+    UiAnchorWatcher* m_watcher = nullptr;
     QPoint m_point;               // anchor without a target, window coordinates
+    QRect m_anchorRect;           // the target as last placed, window coordinates
+    QRect m_tipArea;              // where the tail may end
+    QRect m_viewClip;             // the target's view; null for a point
+    QPoint m_offset;              // box from m_anchorRect's top left
+    bool m_inContent = false;     // placed inside the view: cut at m_viewClip
+    bool m_placed = false;
     Placement m_placement = Placement::Auto;
     QRect m_box;                  // window coordinates
     QPoint m_tip;
@@ -116,7 +133,7 @@ private:
 
 struct QT_LLM_API TourStep
 {
-    QPointer<QWidget> target;
+    UiAnchor target;
     QString text;
     QString title;
 };
@@ -133,7 +150,7 @@ public:
 
     // Return the bubble id, or an empty string when the target is not in this
     // window (or the point lies outside it).
-    QString showBubble(QWidget* target, const QString& text, const QString& title = QString(),
+    QString showBubble(const UiAnchor& target, const QString& text, const QString& title = QString(),
                        int number = 0, SpeechBubble::Placement placement = SpeechBubble::Placement::Auto);
     QString showBubble(const QPoint& windowPoint, const QString& text, const QString& title = QString(),
                        int number = 0, SpeechBubble::Placement placement = SpeechBubble::Placement::Auto);
@@ -143,8 +160,8 @@ public:
     QStringList bubbleIds() const;
     SpeechBubble* bubble(const QString& id) const;
 
-    // [{ "kind": "bubble", "id", "status": "shown", "text", "title", "number",
-    //    "target": objectName | className, "point": {x, y}, "tour": id },
+    // [{ "kind": "bubble", "id", "status": "shown" | "hidden", "text", "title", "number",
+    //    "target": objectName | className, "item": UiAnchor::toJson(), "point": {x, y}, "tour": id },
     //  { "kind": "tour", "id", "status": "shown", "mode": "allAtOnce" | "oneAtATime", "step", "steps" },
     //  { "kind": "bubble", "id", "status": "closedByUser" }]
     QJsonArray describe() const;

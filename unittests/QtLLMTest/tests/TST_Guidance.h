@@ -21,6 +21,7 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QTableWidget>
+#include <QTreeWidget>
 #include <QHeaderView>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -50,6 +51,10 @@ public:
         ADD_TEST(TST_Guidance::testTourOneAtATime);
         ADD_TEST(TST_Guidance::testTourAllAtOnce);
         ADD_TEST(TST_Guidance::testBubbleInsideSmallWindow);
+        ADD_TEST(TST_Guidance::testBubbleScrollsWithContent);
+#if QTLLM_HAS_SCRIPTING
+        ADD_TEST(TST_Guidance::testBubbleOnTreeRow);
+#endif
     }
 
 private:
@@ -730,6 +735,125 @@ private:
         }));
         TEST_ASSERT(inWindow(go).contains(bubble->tailTip()));
     }
+
+    // The part of the bubble that can be seen, in window coordinates.
+    static QRect shownPart(const SpeechBubble* bubble)
+    {
+        return bubble->mask().boundingRect().translated(bubble->pos());
+    }
+
+    // A bubble on a button in a scroll area belongs to the content: placed in
+    // the viewport, moved with the button while the viewport cuts it, cut at
+    // the viewport, hidden when scrolled away. clip = false: it floats.
+    TEST_FUNCTION(testBubbleScrollsWithContent)
+    {
+        TEST_START;
+        if (!UnitTest::Gui::isAvailable()) { TEST_MESSAGE("Skipping: no GUI session"); return; }
+
+        QWidget window;
+        window.resize(520, 420);
+        QScrollArea* area = new QScrollArea(&window);
+        area->setGeometry(20, 40, 460, 340);
+        QWidget* content = new QWidget;
+        content->resize(800, 1200);
+        QPushButton* button = new QPushButton("Inside", content);
+        button->setObjectName("btnInside");
+        button->setGeometry(40, 100, 120, 40);
+        area->setWidget(content);
+        TEST_ASSERT(UnitTest::Gui::showAndWait(&window));
+        BubbleManager* manager = BubbleManager::forWindow(&window);
+        const QString id = manager->showBubble(button, "Press it.");
+        SpeechBubble* bubble = manager->bubble(id);
+        TEST_ASSERT_NOT_NULL(bubble);
+        if (!bubble) return;
+        const QRect viewport(area->viewport()->mapTo(&window, QPoint()), area->viewport()->size());
+        const QRect start = bubble->bubbleRect();
+        TEST_ASSERT(viewport.contains(start));
+        TEST_ASSERT(inWindow(button).contains(bubble->tailTip()));
+
+        // The button half above the viewport: the bubble moved as far, cut at the viewport.
+        area->verticalScrollBar()->setValue(120);
+        TEST_COMPARE(bubble->bubbleRect(), start.translated(0, -120));
+        TEST_ASSERT(bubble->isVisible());
+        TEST_ASSERT(viewport.contains(shownPart(bubble)));
+        // Scrolled away: hidden and reported so. Back: where it was.
+        area->verticalScrollBar()->setValue(600);
+        TEST_ASSERT(bubble->isHidden());
+        TEST_COMPARE(manager->describe().at(0).toObject().value("status").toString(), QString("hidden"));
+        area->verticalScrollBar()->setValue(0);
+        TEST_ASSERT(bubble->isVisible());
+        TEST_COMPARE(bubble->bubbleRect(), start);
+        TEST_COMPARE(manager->describe().at(0).toObject().value("status").toString(), QString("shown"));
+
+        // Floating: whole and inside the window, the tail on the visible part.
+        QtLLM::UiAnchor floating(button);
+        floating.clip = false;
+        bubble->setTarget(floating);
+        area->verticalScrollBar()->setValue(120);
+        TEST_ASSERT(window.rect().contains(bubble->bubbleRect()));
+        TEST_ASSERT(shownPart(bubble).contains(bubble->bubbleRect()));
+        TEST_ASSERT((inWindow(button) & viewport).contains(bubble->tailTip()));
+    }
+
+#if QTLLM_HAS_SCRIPTING
+    // A bubble on a tree row: hidden while its parent is collapsed or it is
+    // scrolled away, back after; a dragged bubble keeps its offset from the row.
+    TEST_FUNCTION(testBubbleOnTreeRow)
+    {
+        TEST_START;
+        if (!UnitTest::Gui::isAvailable()) { TEST_MESSAGE("Skipping: no GUI session"); return; }
+
+        QWidget window;
+        window.resize(560, 420);
+        QTreeWidget* tree = new QTreeWidget(&window);
+        tree->setGeometry(10, 10, 540, 400);
+        tree->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+        for (int i = 0; i < 40; ++i)
+        {
+            QTreeWidgetItem* top = new QTreeWidgetItem(tree, QStringList{ QString("item %1").arg(i) });
+            if (i == 3)
+            {
+                for (int c = 0; c < 3; ++c)
+                    new QTreeWidgetItem(top, QStringList{ QString("child %1").arg(c) });
+                top->setExpanded(true);
+            }
+        }
+        TEST_ASSERT(UnitTest::Gui::showAndWait(&window));
+        auto rowRect = [&]() {
+            const QRect r = tree->visualItemRect(tree->topLevelItem(3)->child(1));
+            return QRect(tree->viewport()->mapTo(&window, r.topLeft()), r.size());
+        };
+        BubbleManager* manager = BubbleManager::forWindow(&window);
+        QtLLM::UiAnchor row(tree, QJsonObject{ { "path", QJsonArray{ 3, 1 } }, { "column", 0 } });
+        row.follow = QtLLM::UiAnchor::Follow::Item;
+        SpeechBubble* bubble = manager->bubble(manager->showBubble(row, "This one."));
+        TEST_ASSERT_NOT_NULL(bubble);
+        if (!bubble) return;
+        TEST_ASSERT(bubble->isVisible());
+        TEST_ASSERT(rowRect().contains(bubble->tailTip()));
+
+        tree->topLevelItem(3)->setExpanded(false);
+        TEST_ASSERT(UnitTest::Gui::waitFor([&]() { return bubble->isHidden(); }, 3000));
+        tree->topLevelItem(3)->setExpanded(true);
+        TEST_ASSERT(UnitTest::Gui::waitFor([&]() { return bubble->isVisible(); }, 3000));
+        TEST_ASSERT(rowRect().contains(bubble->tailTip()));
+
+        // Dragged, then scrolled a little: the offset from the row stays.
+        const QPoint from = bubble->bubbleRect().center() - bubble->pos();
+        TEST_ASSERT(UnitTest::Gui::drag(bubble, from, from + QPoint(30, 40)));
+        const QPoint offset = bubble->bubbleRect().topLeft() - rowRect().topLeft();
+        tree->verticalScrollBar()->setValue(20);
+        TEST_ASSERT(UnitTest::Gui::waitFor([&]() {
+            return bubble->bubbleRect().topLeft() - rowRect().topLeft() == offset && rowRect().top() < 100;
+        }, 3000));
+        // Scrolled away and back.
+        tree->verticalScrollBar()->setValue(tree->verticalScrollBar()->maximum());
+        TEST_ASSERT(UnitTest::Gui::waitFor([&]() { return bubble->isHidden(); }, 3000));
+        tree->verticalScrollBar()->setValue(0);
+        TEST_ASSERT(UnitTest::Gui::waitFor([&]() { return bubble->isVisible(); }, 3000));
+        TEST_COMPARE(bubble->bubbleRect().topLeft() - rowRect().topLeft(), offset);
+    }
+#endif
 };
 
 TEST_INSTANTIATE(TST_Guidance);

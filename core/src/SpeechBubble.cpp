@@ -1,6 +1,7 @@
 #include "SpeechBubble.h"
 #include "GuideOverlay.h"
 
+#include <QAbstractScrollArea>
 #include <QApplication>
 #include <QBitmap>
 #include <QEvent>
@@ -11,6 +12,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
+#include <QRegion>
 #include <QTextDocument>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -57,14 +59,29 @@ QRect clampInto(QRect box, const QRect& area)
     return box;
 }
 
+// The scroll areas' viewports around a widget, where the content it belongs
+// to can be seen. A bubble is bigger than its target and may stick out of a
+// plain parent; only scrolling cuts it.
+QRect scrollClip(const QWidget* w, const QWidget* window)
+{
+    QRect clip = window->rect();
+    for (const QWidget* p = w->parentWidget(); p && p != window; p = p->parentWidget())
+    {
+        const auto* area = qobject_cast<const QAbstractScrollArea*>(p->parentWidget());
+        if (area && area->viewport() == p)
+            clip &= QRect(p->mapTo(window, QPoint()), p->size());
+    }
+    return clip;
+}
+
 } // namespace
 
 // ------------------------------------------------------------------ SpeechBubble
 
-SpeechBubble::SpeechBubble(QWidget* target, const QString& text, const QString& title, int number, Placement placement)
-    : QWidget(target ? target->window() : nullptr)
+SpeechBubble::SpeechBubble(const UiAnchor& target, const QString& text, const QString& title, int number, Placement placement)
+    : QWidget(target.widget ? target.widget->window() : nullptr)
 {
-    init(target ? target->window() : nullptr, text, title, number, placement);
+    init(parentWidget(), text, title, number, placement);
     setTarget(target);
 }
 
@@ -145,7 +162,11 @@ void SpeechBubble::init(QWidget* window, const QString& text, const QString& tit
     });
 
     if (window)
+    {
         window->installEventFilter(this);
+        m_watcher = new UiAnchorWatcher(window, this);
+        connect(m_watcher, &UiAnchorWatcher::changed, this, [this]() { reposition(); });
+    }
 }
 
 QString SpeechBubble::id() const
@@ -206,27 +227,30 @@ void SpeechBubble::setPlacement(Placement placement)
 
 QWidget* SpeechBubble::target() const
 {
-    return m_target;
+    return m_anchor.widget;
 }
 
-void SpeechBubble::setTarget(QWidget* target)
+UiAnchor SpeechBubble::anchor() const
+{
+    return m_anchor;
+}
+
+void SpeechBubble::setTarget(const UiAnchor& target)
 {
     QWidget* window = parentWidget();
-    if (target && target->window() != window)
+    if (target.widget && target.widget->window() != window)
         return;
-    for (QWidget* w = m_target; w && w != window; w = w->parentWidget())
-        w->removeEventFilter(this);
     disconnect(m_targetDestroyed);
-
-    m_target = target;
-    if (target)
+    m_anchor = target;
+    if (m_watcher)
     {
-        m_targetDestroyed = connect(target, &QObject::destroyed, this, [this]() { dismiss(); });
-        // Ancestors too: a scroll area moves the parent, not the target.
-        for (QWidget* w = target; w && w != window; w = w->parentWidget())
-            w->installEventFilter(this);
+        m_watcher->clear();
+        m_watcher->watch(target);
     }
+    if (target.widget)
+        m_targetDestroyed = connect(target.widget.data(), &QObject::destroyed, this, [this]() { dismiss(); });
     m_userMoved = false;
+    m_placed = false;
     updateContent();
     raise();
 }
@@ -263,10 +287,17 @@ QRect SpeechBubble::bubbleRect() const
 
 QRect SpeechBubble::targetRect() const
 {
-    QWidget* window = parentWidget();
-    if (m_target && window && (m_target == window || window->isAncestorOf(m_target)))
-        return QRect(m_target->mapTo(window, QPoint()), m_target->size());
+    if (m_anchor.widget)
+    {
+        const UiAnchorPlace place = m_anchor.place(parentWidget());
+        return place.isShown() ? place.rect : QRect();
+    }
     return QRect(m_point, QSize(1, 1));
+}
+
+QRect SpeechBubble::viewArea() const
+{
+    return m_viewClip & windowArea();
 }
 
 void SpeechBubble::reposition()
@@ -274,17 +305,58 @@ void SpeechBubble::reposition()
     QWidget* window = parentWidget();
     if (!window || m_closed || m_box.isEmpty())
         return;
-    if (m_target && !m_target->isVisibleTo(window))
+    const QRect area = windowArea();
+    if (!m_anchor.widget)
     {
-        hide();
-        return;
+        // A fixed point.
+        m_anchorRect = m_tipArea = QRect(m_point, QSize(1, 1));
+        m_viewClip = QRect();
+        m_inContent = false;
+        m_box = m_userMoved ? clampInto(m_box, area) : placeBox(m_box.size(), area);
     }
-    if (m_userMoved)
-        m_box = clampInto(m_box, windowArea());
     else
-        m_box = placeBox(m_box.size());
+    {
+        const UiAnchorPlace place = m_anchor.place(window);
+        if (place.state == UiAnchorPlace::State::Gone)
+        {
+            dismiss();
+            return;
+        }
+        if (!place.isShown())
+        {
+            hide();
+            return;
+        }
+        m_anchorRect = place.rect;
+        // An item's clip is its view's viewport; a widget, point or rect: the scroll areas around it.
+        const QJsonObject& ref = m_anchor.ref;
+        m_viewClip = ref.isEmpty() || ref.contains("at") || ref.contains("rect")
+            ? scrollClip(m_anchor.widget, window) : place.clip;
+        if (!m_anchor.clip)
+        {
+            m_inContent = false;
+            m_box = m_userMoved ? clampInto(QRect(m_anchorRect.topLeft() + m_offset, m_box.size()), area)
+                                : placeBox(m_box.size(), area);
+        }
+        else if (m_userMoved || (m_placed && m_inContent && !m_viewClip.contains(m_anchorRect)))
+        {
+            // Part of the content: moves with the target while the view cuts it.
+            m_box.moveTopLeft(m_anchorRect.topLeft() + m_offset);
+        }
+        else
+        {
+            m_box = placeBox(m_box.size(), viewArea());
+            m_inContent = viewArea().contains(m_box);
+            // Too big for its view: it floats.
+            if (!m_inContent)
+                m_box = placeBox(m_box.size(), area);
+        }
+        // Inside the content the tail may end on a cut part, which the mask hides.
+        m_tipArea = m_inContent ? m_anchorRect : (m_anchorRect & m_viewClip);
+    }
+    m_offset = m_box.topLeft() - m_anchorRect.topLeft();
+    m_placed = true;
     applyGeometry();
-    show();
 }
 
 void SpeechBubble::dismiss()
@@ -304,14 +376,6 @@ bool SpeechBubble::eventFilter(QObject* watched, QEvent* event)
         // The window's width caps the bubble's width.
         if (watched == parentWidget())
             updateContent();
-        else
-            reposition();
-        break;
-    case QEvent::Move:
-    case QEvent::Show:
-    case QEvent::Hide:
-        if (watched != parentWidget())
-            reposition();
         break;
     default:
         break;
@@ -356,6 +420,13 @@ void SpeechBubble::mouseMoveEvent(QMouseEvent* event)
     m_dragMoved = true;
     m_userMoved = true;
     m_box = clampInto(QRect(m_pressBoxPos + delta, m_box.size()), windowArea());
+    m_offset = m_box.topLeft() - m_anchorRect.topLeft();
+    // Dropped inside the target's view it belongs to the content, outside it floats.
+    if (m_anchor.widget && m_anchor.clip)
+    {
+        m_inContent = viewArea().contains(m_box);
+        m_tipArea = m_inContent ? m_anchorRect : (m_anchorRect & m_viewClip);
+    }
     applyGeometry();
 }
 
@@ -405,11 +476,10 @@ QRect SpeechBubble::windowArea() const
     return parentWidget() ? parentWidget()->rect().adjusted(kMargin, kMargin, -kMargin, -kMargin) : QRect();
 }
 
-QRect SpeechBubble::placeBox(const QSize& size) const
+QRect SpeechBubble::placeBox(const QSize& size, const QRect& area) const
 {
     QWidget* window = parentWidget();
-    const QRect area = windowArea();
-    const QRect t = targetRect();
+    const QRect t = m_anchorRect;
     auto candidate = [&](Placement placement) {
         QRect box(QPoint(), size);
         switch (placement)
@@ -441,10 +511,9 @@ QRect SpeechBubble::placeBox(const QSize& size) const
     QList<QRect> otherTargets, otherBoxes;
     for (SpeechBubble* other : window->findChildren<SpeechBubble*>(QString(), Qt::FindDirectChildrenOnly))
     {
-        if (other == this || other->m_closed || other->m_box.isEmpty()
-            || (other->m_target && !other->m_target->isVisibleTo(window)))
+        if (other == this || other->m_closed || other->m_box.isEmpty() || other->isHidden())
             continue;
-        otherTargets.append(other->targetRect());
+        otherTargets.append(other->m_anchorRect);
         otherBoxes.append(other->m_box);
     }
     auto overlaps = [](const QRect& box, const QList<QRect>& rects) {
@@ -476,9 +545,9 @@ QRect SpeechBubble::placeBox(const QSize& size) const
 
 QPoint SpeechBubble::computeTip(const QRect& box) const
 {
-    if (!m_target)
+    if (!m_anchor.widget)
         return m_point;
-    const QRect t = targetRect();
+    const QRect t = m_tipArea;
     const int ix = qMin(kTipInset, t.width() / 4);
     const int iy = qMin(kTipInset, t.height() / 4);
     const QRect inner = t.adjusted(ix, iy, -ix, -iy);
@@ -540,7 +609,17 @@ void SpeechBubble::applyGeometry()
     painter.setBrush(Qt::color1);
     painter.drawPath(shapePath(bounds.topLeft()));
     painter.end();
-    setMask(mask);
+    QRegion region(mask);
+    if (m_inContent)
+        region &= QRegion(m_viewClip.translated(-bounds.topLeft()));
+    // Scrolled so far that nothing of it is left (an empty mask would show it all).
+    if (region.isEmpty())
+    {
+        hide();
+        return;
+    }
+    setMask(region);
+    show();
     update();
 }
 
@@ -563,10 +642,10 @@ BubbleManager* BubbleManager::forWindow(QWidget* anyWidgetInThatWindow)
     return new BubbleManager(window);
 }
 
-QString BubbleManager::showBubble(QWidget* target, const QString& text, const QString& title, int number,
+QString BubbleManager::showBubble(const UiAnchor& target, const QString& text, const QString& title, int number,
                                   SpeechBubble::Placement placement)
 {
-    if (!target || !m_window || target->window() != m_window)
+    if (!target.widget || !m_window || target.widget->window() != m_window)
         return QString();
     return addBubble(new SpeechBubble(target, text, title, number, placement));
 }
@@ -626,7 +705,8 @@ QJsonArray BubbleManager::describe() const
     {
         if (!b)
             continue;
-        QJsonObject entry{ { "kind", "bubble" }, { "id", b->id() }, { "status", "shown" }, { "text", b->text() } };
+        QJsonObject entry{ { "kind", "bubble" }, { "id", b->id() }, { "status", b->isHidden() ? "hidden" : "shown" },
+                           { "text", b->text() } };
         if (!b->title().isEmpty())
             entry["title"] = b->title();
         if (b->number() > 0)
@@ -635,6 +715,8 @@ QJsonArray BubbleManager::describe() const
         {
             entry["target"] = target->objectName().isEmpty()
                 ? QString::fromLatin1(target->metaObject()->className()) : target->objectName();
+            if (!b->anchor().toJson().isEmpty())
+                entry["item"] = b->anchor().toJson();
         }
         else
         {
@@ -665,7 +747,7 @@ QString BubbleManager::showTour(const QList<TourStep>& steps, TourMode mode)
     QList<TourStep> valid;
     for (const TourStep& step : steps)
     {
-        if (step.target && m_window && step.target->window() == m_window)
+        if (step.target.widget && m_window && step.target.widget->window() == m_window)
             valid.append(step);
     }
     if (valid.isEmpty())
@@ -753,7 +835,7 @@ bool BubbleManager::setTourStep(const QString& id, int index)
         return false;
     SpeechBubble* b = bubble(it->bubbleIds.value(0));
     const TourStep step = it->steps[index];
-    if (!b || !step.target)
+    if (!b || !step.target.widget)
     {
         closeTour(id);
         return false;

@@ -96,7 +96,7 @@ public:
     // from/to bounding rect of a Line / Arrow); empty when not painted.
     QRect itemRect(const QString& id) const;
 
-    QString highlight(QWidget* target, const QColor& color = QColor(255, 140, 0),
+    QString highlight(const UiAnchor& target, const QColor& color = QColor(255, 140, 0),
                       const OverlayAnimation& animation = {}, int durationMs = 0);
 
     // Applies the keys present in json onto *item; absent keys leave it
