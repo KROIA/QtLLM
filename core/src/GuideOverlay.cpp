@@ -156,6 +156,18 @@ GuideOverlay::GuideOverlay(QWidget* window)
     setFocusPolicy(Qt::NoFocus);
     setGeometry(window->rect());
     window->installEventFilter(this);
+    m_watcher = new UiAnchorWatcher(window, this);
+    connect(m_watcher, &UiAnchorWatcher::changed, this, [this]() {
+        // ponytail: repaints everything on any anchor change; per-item old/new rects if overlays get busy.
+        update();
+        // A followed row removed: gone for good.
+        for (const QString& id : itemIds())
+        {
+            const Entry* e = entry(id);
+            if (e && e->item.anchor.widget && e->item.anchor.place(parentWidget()).state == UiAnchorPlace::State::Gone)
+                removeItem(id);
+        }
+    });
     raiseAboveSiblings();
     show();
 }
@@ -191,9 +203,9 @@ QString GuideOverlay::addItem(const OverlayItem& newItem)
 {
     OverlayItem item = newItem;
     QWidget* window = parentWidget();
-    if (item.anchor)
+    if (item.anchor.widget)
     {
-        if (item.anchor->window() != window)
+        if (item.anchor.widget->window() != window)
             return QString();
     }
     else if (isLine(item.shape) ? item.from == item.to : !item.rect.isValid())
@@ -221,12 +233,10 @@ QString GuideOverlay::addItem(const OverlayItem& newItem)
     Entry e;
     e.item = item;
     const QString id = item.id;
-    if (item.anchor)
+    if (item.anchor.widget)
     {
-        e.anchorDestroyed = connect(item.anchor.data(), &QObject::destroyed, this, [this, id]() { removeItem(id); });
-        // Ancestors too: scrolling moves a parent, not the anchor itself.
-        for (QWidget* w = item.anchor; w && w != window; w = w->parentWidget())
-            w->installEventFilter(this);
+        e.anchorDestroyed = connect(item.anchor.widget.data(), &QObject::destroyed, this, [this, id]() { removeItem(id); });
+        m_watcher->watch(item.anchor);
     }
     if (item.durationMs > 0)
     {
@@ -262,6 +272,7 @@ bool GuideOverlay::removeItem(const QString& id)
             e.timer->stop();
             e.timer->deleteLater();
         }
+        watchAnchors();
         update();
         emit itemRemoved(removedId);
         return true;
@@ -398,8 +409,10 @@ QJsonObject GuideOverlay::overlayItemToJson(const OverlayItem& item)
         json["id"] = item.id;
     if (item.fill.isValid())
         json["fill"] = colorName(item.fill);
-    if (item.anchor)
-        json["anchor"] = item.anchor->objectName();
+    if (item.anchor.widget)
+        json["anchor"] = item.anchor.widget->objectName();
+    if (item.anchor.widget && !item.anchor.toJson().isEmpty())
+        json["item"] = item.anchor.toJson();
     if (!item.rect.isNull())
     {
         json["rect"] = QJsonObject{ { "x", item.rect.x() }, { "y", item.rect.y() },
@@ -440,7 +453,6 @@ bool GuideOverlay::eventFilter(QObject* watched, QEvent* event)
     case QEvent::Resize:
         if (watched == window)
             setGeometry(window->rect());
-        update();
         break;
     case QEvent::ChildAdded:
         if (watched == window)
@@ -449,14 +461,6 @@ bool GuideOverlay::eventFilter(QObject* watched, QEvent* event)
             // A widget under construction is stacked on top afterwards; raise again then.
             QTimer::singleShot(0, this, [this]() { raiseAboveSiblings(); });
         }
-        break;
-    case QEvent::Move:
-    case QEvent::Show:
-    case QEvent::Hide:
-    case QEvent::ParentChange:
-        // ponytail: repaints everything on any anchor change; per-item old/new rects if overlays get busy.
-        if (watched != window)
-            update();
         break;
     default:
         break;
@@ -487,32 +491,34 @@ const GuideOverlay::Entry* GuideOverlay::entry(const QString& id) const
     return const_cast<GuideOverlay*>(this)->entry(id);
 }
 
-bool GuideOverlay::geometryOf(const Entry& entry, QRectF* rect, QPointF* from, QPointF* to) const
+bool GuideOverlay::geometryOf(const Entry& entry, QRectF* rect, QPointF* from, QPointF* to, QRectF* clip) const
 {
     const OverlayItem& it = entry.item;
-    QWidget* window = parentWidget();
     QRectF r = it.rect;
-    if (it.anchor)
+    QRectF c = QRectF(this->rect());
+    if (it.anchor.widget)
     {
-        QWidget* anchor = it.anchor;
-        if (!window || (anchor != window && !window->isAncestorOf(anchor)) || !anchor->isVisibleTo(window))
+        const UiAnchorPlace place = it.anchor.place(parentWidget());
+        if (!place.isShown())
             return false;
-        const QRect anchorRect(anchor->mapTo(window, QPoint()), anchor->size());
-        // A widget scrolled out of its viewport exists but cannot be seen.
-        QRect visible = anchorRect;
-        for (QWidget* p = anchor->parentWidget(); p && p != window; p = p->parentWidget())
-            visible &= QRect(p->mapTo(window, QPoint()), p->size());
-        if (visible.isEmpty())
-            return false;
-        r = QRectF(anchorRect).adjusted(-it.padding, -it.padding, it.padding, it.padding);
+        r = QRectF(place.rect).adjusted(-it.padding, -it.padding, it.padding, it.padding);
+        if (it.anchor.clip)
+            c = QRectF(place.clip);
     }
     QPointF a = it.from, b = it.to;
     if (isLine(it.shape))
     {
-        if (it.anchor)
-            b = QPointF(qBound(r.left(), a.x(), r.right()), qBound(r.top(), a.y(), r.bottom()));
+        if (it.anchor.widget)
+        {
+            // Onto the part that can be seen.
+            const QRectF v = r & c;
+            b = QPointF(qBound(v.left(), a.x(), v.right()), qBound(v.top(), a.y(), v.bottom()));
+        }
         r = QRectF(a, b).normalized();
+        c = QRectF(this->rect());
     }
+    if (clip)
+        *clip = c;
     if (rect)
         *rect = r;
     if (from)
@@ -639,9 +645,9 @@ void GuideOverlay::applyAnimationValue(Entry& entry, qreal value)
 
 void GuideOverlay::paintItem(QPainter& painter, const Entry& entry) const
 {
-    QRectF r;
+    QRectF r, clip;
     QPointF from, to;
-    if (entry.opacity <= 0 || !geometryOf(entry, &r, &from, &to))
+    if (entry.opacity <= 0 || !geometryOf(entry, &r, &from, &to, &clip))
         return;
     const OverlayItem& it = entry.item;
 
@@ -692,13 +698,18 @@ void GuideOverlay::paintItem(QPainter& painter, const Entry& entry) const
 
     if (it.shape == OverlayItem::Shape::Spotlight)
     {
-        QPainterPath dim;
+        // The hole is cut like the anchor; the dimming covers the whole window.
+        QPainterPath dim, visible;
         dim.addRect(QRectF(rect()));
-        painter.fillPath(dim.subtracted(path), it.fill.isValid() ? it.fill : QColor(0, 0, 0, 120));
+        visible.addRect(clip);
+        painter.fillPath(dim.subtracted(path.intersected(visible)), it.fill.isValid() ? it.fill : QColor(0, 0, 0, 120));
+        painter.setClipRect(clip);
     }
-    else if (it.fill.isValid())
+    else
     {
-        painter.fillPath(path, it.fill);
+        painter.setClipRect(clip);
+        if (it.fill.isValid())
+            painter.fillPath(path, it.fill);
     }
 
     if (entry.extraWidth > 0)
@@ -719,6 +730,13 @@ void GuideOverlay::paintItem(QPainter& painter, const Entry& entry) const
     }
     painter.strokePath(path, pen);
     painter.restore();
+}
+
+void GuideOverlay::watchAnchors()
+{
+    m_watcher->clear();
+    for (const Entry& e : m_items)
+        m_watcher->watch(e.item.anchor);
 }
 
 void GuideOverlay::raiseAboveSiblings()

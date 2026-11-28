@@ -8,6 +8,7 @@
 #include "UnitTest.h"
 #include "UnitTest_Gui.h"
 #include "GuideOverlay.h"
+#include "Scripting.h"
 #include "SpeechBubble.h"
 #include <QCoreApplication>
 #include <QJsonArray>
@@ -17,6 +18,10 @@
 #include <QMouseEvent>
 #include <QPointer>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QTableWidget>
+#include <QHeaderView>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QWindow>
@@ -35,6 +40,10 @@ public:
         ADD_TEST(TST_Guidance::testItemLimitAndClamps);
         ADD_TEST(TST_Guidance::testTimedItemDisappears);
         ADD_TEST(TST_Guidance::testOverlayJson);
+        ADD_TEST(TST_Guidance::testOverlayCutByScrollArea);
+#if QTLLM_HAS_SCRIPTING
+        ADD_TEST(TST_Guidance::testOverlayOnTableCell);
+#endif
         ADD_TEST(TST_Guidance::testBubbleTailAndPlacement);
         ADD_TEST(TST_Guidance::testBubbleDrag);
         ADD_TEST(TST_Guidance::testBubbleCloseButton);
@@ -290,6 +299,122 @@ private:
         TEST_ASSERT(UnitTest::Gui::waitFor([&]() { return !overlay->itemIds().contains(id); }, 3000));
         TEST_COMPARE(removed, QStringList{ id });
     }
+
+    // The default stroke, antialiased: roughly (255, 140, 0).
+    static bool isOrange(const QColor& c)
+    {
+        return c.red() > 200 && c.green() > 90 && c.green() < 190 && c.blue() < 80;
+    }
+
+    static QColor pixel(QWidget& window, int x, int y)
+    {
+        return window.grab().toImage().pixelColor(x, y);
+    }
+
+    // A button and a rect on a scroll area's content: they scroll with it and
+    // the outline is cut at the viewport, not drawn over the window around it.
+    TEST_FUNCTION(testOverlayCutByScrollArea)
+    {
+        TEST_START;
+        if (!UnitTest::Gui::isAvailable()) { TEST_MESSAGE("Skipping: no GUI session"); return; }
+
+        QWidget window;
+        window.resize(400, 300);
+        QScrollArea* area = new QScrollArea(&window);
+        area->setGeometry(20, 60, 300, 200);
+        QWidget* content = new QWidget;
+        content->resize(600, 900);
+        QPushButton* button = new QPushButton("Inside", content);
+        button->setGeometry(40, 100, 120, 40);
+        area->setWidget(content);
+        TEST_ASSERT(UnitTest::Gui::showAndWait(&window));
+        GuideOverlay* overlay = GuideOverlay::forWindow(&window);
+
+        OverlayItem frame;
+        frame.anchor = button;
+        frame.padding = 0;
+        frame.stroke = QColor(255, 140, 0);
+        const QString id = overlay->addItem(frame);
+        OverlayItem box;
+        box.anchor = QtLLM::UiAnchor(content, QJsonObject{ { "rect", QJsonObject{ { "x", 200 }, { "y", 20 }, { "width", 50 }, { "height", 30 } } } });
+        box.padding = 0;
+        const QString boxId = overlay->addItem(box);
+        TEST_COMPARE(overlay->itemRect(id), inWindow(button));
+        TEST_COMPARE(overlay->itemRect(boxId), QRect(content->mapTo(&window, QPoint(200, 20)), QSize(50, 30)));
+
+        // Scrolled so the button's top lies above the viewport: the top edge
+        // is not drawn over the window, the bottom edge still is.
+        const QRect viewport(area->viewport()->mapTo(&window, QPoint()), area->viewport()->size());
+        area->verticalScrollBar()->setValue(120);
+        const QRect cut = overlay->itemRect(id);
+        TEST_COMPARE(cut, inWindow(button));
+        TEST_ASSERT(cut.top() < viewport.top() && cut.bottom() > viewport.top());
+        TEST_ASSERT(!isOrange(pixel(window, cut.center().x(), cut.top())));
+        TEST_ASSERT(isOrange(pixel(window, cut.center().x(), cut.bottom())));
+        TEST_ASSERT(isOrange(pixel(window, cut.left(), cut.bottom() - 4)));
+        // The rect is scrolled away: not painted. Back: as before.
+        TEST_ASSERT(overlay->itemRect(boxId).isEmpty());
+        area->verticalScrollBar()->setValue(0);
+        TEST_COMPARE(overlay->itemRect(boxId), QRect(content->mapTo(&window, QPoint(200, 20)), QSize(50, 30)));
+        TEST_ASSERT(isOrange(pixel(window, inWindow(button).center().x(), inWindow(button).top())));
+
+        // clip off: drawn whole, over the window.
+        frame.anchor.clip = false;
+        overlay->addItem(frame);
+        area->verticalScrollBar()->setValue(120);
+        TEST_ASSERT(isOrange(pixel(window, inWindow(button).center().x(), inWindow(button).top())));
+    }
+
+#if QTLLM_HAS_SCRIPTING
+    // A cell of a scrolled table: followed, cut under the header, not painted
+    // when scrolled away; with follow item, removed with its row.
+    TEST_FUNCTION(testOverlayOnTableCell)
+    {
+        TEST_START;
+        if (!UnitTest::Gui::isAvailable()) { TEST_MESSAGE("Skipping: no GUI session"); return; }
+
+        QWidget window;
+        window.resize(400, 300);
+        QTableWidget* table = new QTableWidget(30, 3, &window);
+        table->setGeometry(20, 20, 300, 240);
+        table->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+        table->verticalHeader()->setDefaultSectionSize(24);
+        for (int row = 0; row < 30; ++row)
+            table->setItem(row, 0, new QTableWidgetItem(QString("row %1").arg(row)));
+        TEST_ASSERT(UnitTest::Gui::showAndWait(&window));
+        GuideOverlay* overlay = GuideOverlay::forWindow(&window);
+        auto cellRect = [&](int row) {
+            const QRect r = table->visualRect(table->model()->index(row, 1));
+            return QRect(table->viewport()->mapTo(&window, r.topLeft()), r.size());
+        };
+
+        OverlayItem item;
+        item.anchor = QtLLM::UiAnchor(table, QJsonObject{ { "row", 4 }, { "column", 1 } });
+        item.anchor.follow = QtLLM::UiAnchor::Follow::Item;
+        item.padding = 0;
+        const QString id = overlay->addItem(item);
+        TEST_COMPARE(overlay->itemRect(id), cellRect(4));
+        TEST_COMPARE(GuideOverlay::overlayItemToJson(overlay->item(id)).value("item").toObject(),
+                     (QJsonObject{ { "row", 4 }, { "column", 1 }, { "follow", "item" } }));
+
+        // Half under the header.
+        const QRect viewport(table->viewport()->mapTo(&window, QPoint()), table->viewport()->size());
+        table->verticalScrollBar()->setValue(4 * 24 + 10);
+        const QRect cut = overlay->itemRect(id);
+        TEST_COMPARE(cut, cellRect(4));
+        TEST_ASSERT(cut.top() < viewport.top());
+        TEST_ASSERT(!isOrange(pixel(window, cut.center().x(), cut.top())));
+        TEST_ASSERT(isOrange(pixel(window, cut.center().x(), cut.bottom())));
+        // Scrolled away, then back.
+        table->verticalScrollBar()->setValue(20 * 24);
+        TEST_ASSERT(overlay->itemRect(id).isEmpty());
+        table->verticalScrollBar()->setValue(0);
+        TEST_COMPARE(overlay->itemRect(id), cellRect(4));
+        // Its row removed: the item goes.
+        table->removeRow(4);
+        TEST_ASSERT(UnitTest::Gui::waitFor([&]() { return !overlay->itemIds().contains(id); }, 3000));
+    }
+#endif
 
     TEST_FUNCTION(testOverlayJson)
     {

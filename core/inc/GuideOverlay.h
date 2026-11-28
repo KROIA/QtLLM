@@ -1,5 +1,6 @@
 #pragma once
 #include "QtLLM_base.h"
+#include "UiAnchor.h"
 #include <QColor>
 #include <QJsonObject>
 #include <QList>
@@ -35,18 +36,20 @@ struct QT_LLM_API OverlayAnimation
     bool fadeOut = false;
 };
 
-// One shape on a GuideOverlay. Anchored items follow their widget, are not
-// painted while it is hidden and are removed when it is destroyed; the others
-// use rect (or from/to for Line and Arrow) in window coordinates.
+// One shape on a GuideOverlay. Anchored items follow their anchor (a widget,
+// or a cell, tab, text range, point... in it, see UiAnchor), are not painted
+// while it is hidden or scrolled away, are cut where its views cut it
+// (anchor.clip) and are removed when it is gone for good; the others use rect
+// (or from/to for Line and Arrow) in window coordinates.
 struct QT_LLM_API OverlayItem
 {
     enum class Shape { Rect, RoundedRect, Ellipse, Line, Arrow, Spotlight };
 
     QString id;                   // generated when empty
     Shape shape = Shape::RoundedRect;
-    QPointer<QWidget> anchor;
+    UiAnchor anchor;              // anchor = button works: the whole widget
     QRectF rect;
-    QPointF from, to;             // anchored Line / Arrow end on the anchor's edge nearest "from"
+    QPointF from, to;             // anchored Line / Arrow end on the anchor's visible edge nearest "from", never cut
     QColor stroke = QColor(255, 140, 0);
     QColor fill;                  // invalid = none; Spotlight: the dimming colour
     qreal strokeWidth = 2;
@@ -108,7 +111,8 @@ public:
     //                    "periodMs": 1000, "count": 0, "colors": ["#f00", "#00f"], "fadeOut": false },
     //     "durationMs": 0 }
     static bool overlayItemFromJson(const QJsonObject& json, OverlayItem* item, QString* error = nullptr);
-    // Same format; an anchored item additionally reports "anchor": objectName.
+    // Same format; an anchored item additionally reports "anchor": objectName
+    // and, when not the whole widget, "item": anchor.toJson().
     static QJsonObject overlayItemToJson(const OverlayItem& item);
 
 signals:
@@ -137,7 +141,9 @@ private:
 
     Entry* entry(const QString& id);
     const Entry* entry(const QString& id) const;
-    bool geometryOf(const Entry& entry, QRectF* rect, QPointF* from, QPointF* to) const;
+    // clip: where to cut the item (the overlay for unanchored ones).
+    bool geometryOf(const Entry& entry, QRectF* rect, QPointF* from, QPointF* to, QRectF* clip = nullptr) const;
+    void watchAnchors();
     QRect repaintRect(const Entry& entry) const;
     void startAnimation(Entry& entry);
     static void setEndState(Entry& entry);
@@ -147,6 +153,7 @@ private:
     void refreshAnimations();
 
     QList<Entry> m_items;   // paint order
+    UiAnchorWatcher* m_watcher = nullptr;
     int m_nextId = 1;
 };
 
