@@ -28,6 +28,41 @@ QJsonObject pointSchema(const char* description)
         {"required", QJsonArray{"x", "y"}}};
 }
 
+// Where inside the target widget the bubble points.
+QJsonObject itemSchema()
+{
+    auto num = []() { return QJsonObject{{"type", "number"}}; };
+    return QJsonObject{
+        {"type", "object"},
+        {"description",
+         "Optional: point at something inside the target widget instead of the whole widget. "
+         "Item refs come from run_script with ui.items() / ui.textGeometry() (they need scripting); "
+         "'at' and 'rect' always work. The bubble follows scrolling, is cut by the scroll area "
+         "around it like the content, and hides while the item is out of view. In tables, trees "
+         "and lists it stays on the same data row when sorted or filtered (follow: 'position' "
+         "keeps the row number instead)."},
+        {"properties", QJsonObject{
+            {"row", QJsonObject{{"type", "integer"}}},
+            {"column", QJsonObject{{"type", "integer"}}},
+            {"path", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "integer"}}},
+                                 {"description", "Tree item: child indexes from the top level."}}},
+            {"section", QJsonObject{{"type", "integer"}, {"description", "Header section."}}},
+            {"index", QJsonObject{{"type", "integer"}, {"description", "Tab, action or graphics item."}}},
+            {"part", QJsonObject{{"type", "string"}, {"description", "Style part, e.g. 'handle', 'up'."}}},
+            {"text", QJsonObject{{"type", "object"}, {"description", "Text range {from, to}."},
+                                 {"properties", QJsonObject{{"from", num()}, {"to", num()}}}}},
+            {"at", QJsonObject{{"type", "object"}, {"description", "Point {x, y} in widget coordinates."},
+                               {"properties", QJsonObject{{"x", num()}, {"y", num()}}}}},
+            {"rect", QJsonObject{{"type", "object"}, {"description", "Rect in widget coordinates."},
+                                 {"properties", QJsonObject{{"x", num()}, {"y", num()}, {"width", num()},
+                                                            {"height", num()}}}}},
+            {"follow", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"item", "position"}}}}}}};
+}
+
+const char* const kClipDescription =
+    "Default true: the bubble is part of the content - inside a scroll area it scrolls along and "
+    "is cut at its edges. false: it floats whole over the window.";
+
 SpeechBubble::Placement placementFromString(const QString& name)
 {
     if (name == QLatin1String("right")) return SpeechBubble::Placement::Right;
@@ -35,6 +70,25 @@ SpeechBubble::Placement placementFromString(const QString& name)
     if (name == QLatin1String("left"))  return SpeechBubble::Placement::Left;
     if (name == QLatin1String("above")) return SpeechBubble::Placement::Above;
     return SpeechBubble::Placement::Auto;
+}
+
+// The target with its "item" and "clip" arguments; an error object when they are wrong.
+QJsonObject anchorFrom(const QJsonObject& args, QWidget* target, UiAnchor* anchor)
+{
+    if (args.contains("item") && !args.value("item").isObject())
+        return toolError(QStringLiteral("item: expected an object such as {\"row\": 4, \"column\": 1}"));
+    QJsonObject json = args.value("item").toObject();
+    if (args.contains("clip"))
+        json["clip"] = args.value("clip");
+    UiAnchor a(target);
+    QString error;
+    if (!a.setFromJson(json, &error))
+        return toolError(QStringLiteral("item: ") + error);
+    // Bubbles stay on their data row through sorting and filtering.
+    if (!json.contains("follow"))
+        a.follow = UiAnchor::Follow::Item;
+    *anchor = a;
+    return QJsonObject();
 }
 
 } // namespace
@@ -73,6 +127,8 @@ void AppInterface::syncGuidanceTools()
                 "the bubble id. For several steps in a row use ui_show_tour instead.")
             .addParameter("text", "string", "The explanation shown in the bubble.", true)
             .addParameter("target", "string", "Widget id the bubble points at.", false)
+            .addRawParameter("item", itemSchema(), false)
+            .addParameter("clip", "boolean", kClipDescription, false)
             .addRawParameter("point", pointSchema("Where to point when there is no target widget, "
                                                   "in window coordinates."), false)
             .addParameter("title", "string", "Optional short heading.", false)
@@ -97,6 +153,8 @@ void AppInterface::syncGuidanceTools()
                 {"type", "object"},
                 {"properties", QJsonObject{
                     {"target", QJsonObject{{"type", "string"}, {"description", "Widget id of this step."}}},
+                    {"item", itemSchema()},
+                    {"clip", QJsonObject{{"type", "boolean"}, {"description", kClipDescription}}},
                     {"text", QJsonObject{{"type", "string"}, {"description", "What to do or notice here."}}},
                     {"title", QJsonObject{{"type", "string"}}}}},
                 {"required", QJsonArray{"target", "text"}}},
@@ -147,7 +205,15 @@ QJsonObject AppInterface::showBubble(const QJsonObject& args)
         const QJsonObject error = resolve(args.value("target").toString(), target);
         if (!error.isEmpty())
             return error;
-        id = BubbleManager::forWindow(target)->showBubble(target, text, title, number, placement);
+        UiAnchor anchor;
+        const QJsonObject wrong = anchorFrom(args, target, &anchor);
+        if (!wrong.isEmpty())
+            return wrong;
+        id = BubbleManager::forWindow(target)->showBubble(anchor, text, title, number, placement);
+        if (!id.isEmpty() && !anchor.place(target->window()).isShown())
+            return toolOk({{"bubble", id}, {"visible", false},
+                           {"note", "the target is not in view now (scrolled away, collapsed, hidden or no "
+                                    "such item); the bubble appears when it is"}});
     } else if (args.value("point").isObject()) {
         QWidget* window = roots().value(0);
         if (!window)
@@ -186,7 +252,11 @@ QJsonObject AppInterface::showTour(const QJsonObject& args)
             return toolError(QStringLiteral("step %1 is in a different window than step 1; a tour "
                                             "stays in one window").arg(i + 1));
         TourStep step;
-        step.target = target;
+        error = anchorFrom(stepJson, target, &step.target);
+        if (!error.isEmpty()) {
+            error["step"] = i + 1;
+            return error;
+        }
         step.text   = stepJson.value("text").toString();
         step.title  = stepJson.value("title").toString();
         steps.append(step);

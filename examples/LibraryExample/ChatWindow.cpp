@@ -261,6 +261,10 @@ QWidget* ChatWindow::buildFeatureDemoPanel()
          "Explain this window with numbered speech bubbles that are all visible at once: one "
          "for the 'Usage Statistics' panel, one for the 'Assistant Demos' panel and one for the "
          "'Agent Demo' panel."},
+        {"Explain in place", "demoBubbleCell", "Bubble on a cell",
+         "In the inventory table of the Playground panel, find the item with the lowest quantity "
+         "and show a speech bubble on its Quantity cell (not the whole table) saying it should be "
+         "reordered."},
         {"Explain in place", "demoTour", "Guided tour",
          "Give me a guided tour of this window, one step at a time with Back and Next: the "
          "statistics, the demo buttons, the agent buttons and the agent log."},

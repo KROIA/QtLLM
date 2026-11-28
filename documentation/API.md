@@ -1012,8 +1012,8 @@ ui->setCapabilities(Cap::ReadActions | Cap::ReadWidgets | Cap::Screenshots
 | `ReadLayouts` | `ui_get_layout` |
 | `ModifyLayouts` | `ui_modify_layout`, `ui_undo_layout_change` |
 | `Screenshots` | `ui_screenshot` (`annotate: true` numbers the interactive widgets and returns number -> id) |
-| `SpeechBubbles` | `ui_show_bubble` |
-| `Tours` | `ui_show_tour` (all at once, or one at a time with Back / Next) |
+| `SpeechBubbles` | `ui_show_bubble`: on a widget, or with `item` on a cell, tree row, header section, tab, style part, text range (these need scripting), point or rect inside it; `clip` |
+| `Tours` | `ui_show_tour` (all at once, or one at a time with Back / Next); each step takes `item` and `clip` too |
 | `WidgetColors` | `ui_set_widget_colors` (background, text, border of one widget), `ui_restore_widget_colors` (one widget, or all) |
 | `Themes` | `ui_list_themes`, `ui_set_theme` - only among the themes the application registered |
 | `SimulateInput` | `ui_click` (real mouse events, so `clicked()` fires), `ui_type_text`, `ui_press_key` (shortcuts fire while the application is active) |
@@ -1057,11 +1057,21 @@ The public methods named after the tools (`listActions()` ... `listGuidance()`) 
 
 The drawing classes are usable directly: `GuideOverlay::forWindow(w)->highlight(widget)`, `BubbleManager::forWindow(w)->showBubble(widget, text)`. See [GuideOverlay and speech bubbles](#guideoverlay-and-speech-bubbles).
 
+A bubble on something inside a widget:
+
+```json
+{ "target": "mainWindow/inventoryTable", "item": { "row": 4, "column": 1 }, "text": "This price is outdated." }
+{ "target": "mainWindow/editor", "item": { "text": { "from": 120, "to": 131 } }, "text": "Typo here." }
+{ "target": "mainWindow/map", "item": { "at": { "x": 40, "y": 12 } }, "clip": false, "text": "..." }
+```
+
+`item` holds a [UiAnchor](#anchors-uianchor) ref. The model finds item refs with `ui.items()` / `ui.textGeometry()` in `run_script`. A bubble stays on its data row when the table is sorted or filtered (`"follow": "position"` keeps the row number instead). When the item is not in view, the bubble is shown later and the result says `"visible": false`. `ui_list_guidance` reports each bubble's `item` and `"status": "shown" | "hidden"`.
+
 ---
 
 ## GuideOverlay and speech bubbles
 
-The drawing classes behind the guidance tools (`GuideOverlay.h`, `SpeechBubble.h`, both in `QtLLM.h`; a one-at-a-time tour highlights its step with `GuideOverlay`). An application can use them without `AppInterface`. Owner thread only.
+The drawing classes behind the guidance tools (`GuideOverlay.h`, `SpeechBubble.h`, both in `QtLLM.h`; a one-at-a-time tour highlights its step with `GuideOverlay`). An application can use them without `AppInterface`. Owner thread only. Both attach to a [`UiAnchor`](#anchors-uianchor): a widget, or something inside it.
 
 ```cpp
 auto* overlay = QtLLM::GuideOverlay::forWindow(mainWindow);
@@ -1082,21 +1092,22 @@ Transparent, mouse-transparent layer over a whole top-level window. One per wind
 |---|---|
 | `static forWindow(QWidget*)` | The overlay of the window containing the widget |
 | `addItem(OverlayItem)` | Returns the item's id, or an empty string when refused: item limit (`kMaxItems`, 20) reached, anchor in another window, no geometry. An item with the same id is replaced. The blink period and `durationMs` are clamped to the limits (`kMinBlinkPeriodMs` 334, `kMaxDurationMs` 5 minutes) |
-| `highlight(QWidget* target, QColor color = orange, OverlayAnimation = {}, int durationMs = 0)` | Shorthand: an outline around the widget. Returns the id |
+| `highlight(UiAnchor target, QColor color = orange, OverlayAnimation = {}, int durationMs = 0)` | Shorthand: an outline around the widget (a `QWidget*` converts) or the item. Returns the id |
 | `removeItem(id)` / `clear()` | Remove one item / all of them |
 | `itemIds()` / `item(id)` / `itemRect(id)` | The ids; the stored item after clamping; its painted geometry in window coordinates (empty when not painted) |
 | `static setAnimationsEnabled(bool)` / `animationsEnabled()` | For every overlay. Off: each item is shown in its static end state (reduced motion) |
 | `static overlayItemFromJson(QJsonObject, OverlayItem*, QString* error = nullptr)` | Applies the keys present in the JSON to `*item`; absent keys leave it unchanged, so the caller pre-fills defaults and sets the anchor. On error `*item` is untouched and `*error` says why. `overlayItemToJson()` is the other direction |
-| signal `itemRemoved(QString id)` | Every removal: explicit, `clear()`, timed expiry, anchor destroyed, replaced |
+| signal `itemRemoved(QString id)` | Every removal: explicit, `clear()`, timed expiry, anchor gone (destroyed, a followed row removed), replaced |
 
 ```cpp
 struct OverlayItem {
     enum class Shape { Rect, RoundedRect, Ellipse, Line, Arrow, Spotlight };
     QString id;                  // generated when empty
     Shape shape = Shape::RoundedRect;
-    QPointer<QWidget> anchor;    // follows the widget; not painted while it is hidden, removed when it is destroyed
+    UiAnchor anchor;             // anchor = widget works; follows it, not painted while hidden or scrolled away,
+                                 // cut where its views cut it (anchor.clip), removed when it is gone
     QRectF rect;                 // without anchor: window coordinates
-    QPointF from, to;            // Line / Arrow; anchored: ends on the anchor's edge nearest "from"
+    QPointF from, to;            // Line / Arrow; anchored: ends on the anchor's visible edge nearest "from", never cut
     QColor stroke = QColor(255, 140, 0);
     QColor fill;                 // invalid = none; Spotlight: the dimming colour
     qreal strokeWidth = 2;
@@ -1129,7 +1140,7 @@ The JSON format of `overlayItemFromJson()`:
   "durationMs": 0 }
 ```
 
-`"color"` is accepted for `"stroke"`; colours may also be `#aarrggbb` or a name.
+`"color"` is accepted for `"stroke"`; colours may also be `#aarrggbb` or a name. `overlayItemToJson()` adds `"anchor"` (the widget's objectName) and, when not the whole widget, `"item"` (`UiAnchor::toJson()`).
 
 ### `QtLLM::BubbleManager`
 
@@ -1138,7 +1149,7 @@ The speech bubbles and tours of one window, addressed by id. One per window, cre
 | Member | Description |
 |---|---|
 | `static forWindow(QWidget*)` | The manager of the window containing the widget |
-| `showBubble(QWidget* target, text, title = {}, int number = 0, Placement = Auto)` | A bubble pointing at the widget; `number > 0` shows a numbered badge. Returns the id, empty when the target is not in this window |
+| `showBubble(UiAnchor target, text, title = {}, int number = 0, Placement = Auto)` | A bubble pointing at the widget (a `QWidget*` converts) or an item in it; `number > 0` shows a numbered badge. Returns the id, empty when the target is not in this window |
 | `showBubble(QPoint windowPoint, text, ...)` | The same, pointing at a fixed point in window coordinates |
 | `closeBubble(id)` | Close one bubble |
 | `clear()` | Close every bubble and tour, and forget which ones the user closed |
@@ -1146,20 +1157,24 @@ The speech bubbles and tours of one window, addressed by id. One per window, cre
 | `showTour(QList<TourStep>, TourMode = TourMode::AllAtOnce)` | `AllAtOnce`: bubbles numbered 1..N. `OneAtATime`: one bubble with Back / Next and "2 / 5", the current target highlighted on the `GuideOverlay`. Steps whose target is gone or in another window are skipped; empty id when none is left. The tour ends after the last step or when its bubble is closed |
 | `closeTour(id)` / `tourIds()` | End a tour; the ids |
 | `tourStep(id)` / `setTourStep(id, int index)` | Zero-based current step of a `OneAtATime` tour (-1 for an unknown id); jump to a step |
-| `describe()` | Bubbles and tours as JSON, including bubbles the user closed |
+| `describe()` | Bubbles and tours as JSON, including bubbles the user closed; a bubble's `"status"` is `"hidden"` while its target is out of view, `"item"` its anchor ref |
 | signal `bubbleClosed(QString id)` | The user closed a bubble |
 
 ```cpp
-struct TourStep { QPointer<QWidget> target; QString text; QString title; };
+struct TourStep { UiAnchor target; QString text; QString title; };   // target = widget works
 enum class TourMode { AllAtOnce, OneAtATime };   // BubbleManager::TourMode
 ```
 
 ### `QtLLM::SpeechBubble`
 
-The bubble itself: a text box (rich text allowed) with a tail pointing at a widget or a fixed point. It is a child of the target's window and, unlike the overlay, takes mouse input: drag the body to move it (the tail stays on the target), x closes it. It follows the target on resize and move unless the user dragged it, hides while the target is hidden and deletes itself when the target is destroyed. Usually created through `BubbleManager`.
+The bubble itself: a text box (rich text allowed) with a tail pointing at a target (a `UiAnchor`: a widget or something inside it) or a fixed point. It is a child of the target's window and, unlike the overlay, takes mouse input: drag the body to move it (the tail stays on the target), x closes it. It hides while the target is hidden, scrolled away or collapsed and deletes itself when the target is gone for good (destroyed, a followed row removed). Usually created through `BubbleManager`.
+
+- **`target.clip` (default): part of the content.** The bubble is placed inside the scroll area that holds the target. While that scroll area cuts the target, the bubble moves along with it and is cut at the scroll area's edges. Plain parent widgets don't cut it. If the bubble is too big for the scroll area, it floats.
+- **`target.clip = false`: floating.** The bubble stays whole inside the window, with the tail on the part of the target you can see.
+- A dragged bubble keeps its offset from the target.
 
 ```cpp
-SpeechBubble(QWidget* target, const QString& text, const QString& title = QString(),
+SpeechBubble(const UiAnchor& target, const QString& text, const QString& title = QString(),
              int number = 0, Placement placement = Placement::Auto);
 SpeechBubble(QWidget* anyWidgetInWindow, const QPoint& point, const QString& text,
              const QString& title = QString(), int number = 0, Placement placement = Placement::Auto);
@@ -1169,13 +1184,36 @@ enum class Placement { Auto, Right, Below, Left, Above };
 | Member | Description |
 |---|---|
 | `id()` / `setId`, `text()` / `setText`, `title()` / `setTitle`, `number()` / `setNumber`, `placement()` / `setPlacement` | Content and placement |
-| `target()` / `setTarget(QWidget*)` | Point at another widget of the same window; the bubble is placed anew |
+| `target()`, `anchor()` / `setTarget(UiAnchor)` | The target's widget and the whole anchor; point at another target in the same window, placed anew |
 | `setFooter(QWidget*)` | Extra controls under the text (the tour buttons); the bubble takes ownership |
-| `reposition()` | Place the bubble for the current target geometry; a dragged bubble stays where the user put it |
+| `reposition()` | Place the bubble for the current target geometry; a dragged bubble keeps its offset from the target |
 | `isUserMoved()`, `tailTip()`, `bubbleRect()`, `targetRect()` | State and geometry, in window coordinates |
 | `dismiss()` | Close from code: hides and deletes later, without `closed()` |
 | signal `closed(QString id)` | The user clicked x; the bubble deletes itself afterwards |
 | signal `moved()` | The user finished dragging the bubble |
+
+### Anchors: `QtLLM::UiAnchor`
+
+What overlay items and bubbles attach to (`UiAnchor.h`, in `QtLLM.h`). A `QWidget*` converts implicitly.
+
+```cpp
+QtLLM::UiAnchor cell(table, QJsonObject{{"row", 4}, {"column", 1}});
+cell.follow = QtLLM::UiAnchor::Follow::Item;      // stays on the row when the table is sorted
+QtLLM::BubbleManager::forWindow(table)->showBubble(cell, "This price is outdated.");
+```
+
+| `ref` | Points at |
+|---|---|
+| `{}` | The whole widget |
+| `{at: {x, y}}`, `{rect: {x, y, width, height}}` | A point or rect in the widget's coordinates; on a scroll area's content widget it scrolls with the content |
+| `{row, column}`, `{path, column}`, `{row}`, `{section}`, `{index}`, `{part}`, `{text: {from, to}}` | Cells, tree items, list rows, header sections, tabs / actions / graphics items, style parts, text ranges. Only with scripting (`QTLLM_HAS_SCRIPTING`): they come from ScriptHost's `Anchor`, and an application can add its own widgets with `ScriptHost::ItemGeometry::registerProvider()` |
+
+| Member | Description |
+|---|---|
+| `widget`, `ref`, `clip` (true), `follow` (`Position`) | The widget, what in it, cut the drawing at the views around it, stay on the item through sorting and filtering (`Item`) |
+| `setFromJson(json, QString* error)` / `toJson()` | The JSON form: the ref keys plus `"clip"` and `"follow": "position" | "item"`. Without scripting, item refs are refused |
+| `place(QWidget* root)` | `UiAnchorPlace{state, rect, clip}` in root coordinates. `Shown`: `rect` is the item (not cut), `clip` what the views leave (a whole widget: its parents; an item: its viewport). `Hidden`: scrolled away, collapsed, filtered out, hidden. `Gone`: the widget was destroyed, or the followed item removed |
+| `UiAnchorWatcher(root)`: `watch(anchor)`, `clear()`, signal `changed()` | When to call `place()` again, without polling: moves, resizes, shows, hides, deletion; with scripting also repaints of an item's view (scrolling, sorting) |
 
 ---
 

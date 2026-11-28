@@ -162,6 +162,34 @@ private:
         TEST_ASSERT(ok(ui.closeBubble({{"id", tour["tour"].toString()}})));
         TEST_ASSERT(manager->bubbleIds().isEmpty());
         TEST_ASSERT(!ok(ui.closeBubble({{"id", "nothing"}})));
+
+        // A point inside the widget: the tail ends there; listed with its item.
+        const QJsonObject at = ui.showBubble({{"target", ui.idForWidget(f.alpha)}, {"text", "This corner."},
+            {"item", QJsonObject{{"at", QJsonObject{{"x", 5}, {"y", 6}}}}}, {"clip", false}});
+        TEST_ASSERT(ok(at));
+        QtLLM::SpeechBubble* corner = manager->bubble(at["bubble"].toString());
+        TEST_ASSERT_NOT_NULL(corner);
+        if (!corner) return;
+        TEST_COMPARE(corner->tailTip(), f.inWindow(f.alpha).topLeft() + QPoint(5, 6));
+        TEST_ASSERT(!corner->anchor().clip);
+        const QJsonObject listed = ui.listGuidance({})["bubbles"].toArray().at(0).toObject();
+        TEST_COMPARE(listed["item"].toObject(),
+                     (QJsonObject{{"at", QJsonObject{{"x", 5}, {"y", 6}}}, {"clip", false}, {"follow", "item"}}));
+        // Not in view: shown later, and the model is told.
+        const QJsonObject away = ui.showBubble({{"target", ui.idForWidget(f.alpha)}, {"text", "Out there."},
+            {"item", QJsonObject{{"rect", QJsonObject{{"x", 5000}, {"y", 0}, {"width", 10}, {"height", 10}}}}}});
+        TEST_ASSERT(ok(away));
+        TEST_COMPARE(away["visible"].toBool(true), false);
+        // Wrong items are refused, in a tour with the step.
+        TEST_ASSERT(!ok(ui.showBubble({{"target", ui.idForWidget(f.alpha)}, {"text", "x"}, {"item", 4}})));
+        TEST_ASSERT(!ok(ui.showBubble({{"target", ui.idForWidget(f.alpha)}, {"text", "x"},
+            {"item", QJsonObject{{"at", QJsonObject{{"x", 1}}}}}})));
+        const QJsonObject badStep = ui.showTour({{"steps", QJsonArray{
+            QJsonObject{{"target", ui.idForWidget(f.alpha)}, {"text", "ok"}, {"item", QJsonObject{{"at", QJsonObject{{"x", 1}, {"y", 2}}}}}},
+            QJsonObject{{"target", ui.idForWidget(f.beta)}, {"text", "no"}, {"clip", "yes"}}}}});
+        TEST_ASSERT(!ok(badStep));
+        TEST_COMPARE(badStep["step"].toInt(), 2);
+        TEST_ASSERT(ok(ui.clearBubbles({})));
     }
 
     TEST_FUNCTION(testClearGuidance)

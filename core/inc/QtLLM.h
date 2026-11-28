@@ -35,6 +35,7 @@
 #include "Scripting.h"
 #include "GuideOverlay.h"
 #include "SpeechBubble.h"
+#include "UiAnchor.h"
 #include "Translations.h"
 
 /// USER_SECTION_END
