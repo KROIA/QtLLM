@@ -82,3 +82,10 @@ Detailed documentation is in the [`documentation/`](documentation/) folder:
 | Examples | [documentation/Examples.md](documentation/Examples.md) |
 
 
+---
+
+## Changelog
+
+| Version | Highlights |
+|---|---|
+| [1.1.0](changelogs/1.1.0.md) | `Client` busy / availability state, `responseFailed`, reliable `cancelRequest()`; `AppKnowledge` bulk topics |
