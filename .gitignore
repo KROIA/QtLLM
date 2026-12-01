@@ -49,3 +49,9 @@ graphify-out
 # Claude Code — per-machine settings, not shared.
 # Permission grants are a per-developer trust decision; each clone makes its own.
 .claude/settings.local.json
+
+# Claude Code
+CLAUDE.md
+.mcp.json
+.tracker/
+.claude/agent-memory-local/
