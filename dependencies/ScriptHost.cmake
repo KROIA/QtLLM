@@ -23,7 +23,7 @@ function(dep LIBRARY_MACRO_NAME SHARED_LIB STATIC_LIB STATIC_PROFILE_LIB INCLUDE
     set(LIB_NAME ScriptHost)
     set(LIB_MACRO_NAME SH_LIBRARY_AVAILABLE)
     set(GIT_REPO https://github.com/KROIA/ScriptHost.git)
-    set(GIT_TAG 5f61e0ae3a3ea32a9f14e52bc818f76029d897f2)  # clm-frozen: main
+    set(GIT_TAG main)
 	set(NO_EXAMPLES True)
 	set(NO_UNITTESTS True)
 	set(ADDITIONAL_INCLUDE_PATHS )
