@@ -45,6 +45,7 @@ public:
         ADD_TEST(TST_HarnessFeatures::testImportConversation);
         ADD_TEST(TST_HarnessFeatures::testOpenAiProviderThroughClient);
         ADD_TEST(TST_HarnessFeatures::testKnowledgeTopics);
+        ADD_TEST(TST_HarnessFeatures::testKnowledgeBulkTopics);
         ADD_TEST(TST_HarnessFeatures::testToolSettingsWidget);
         ADD_TEST(TST_HarnessFeatures::testSettingsDialogTabsAndProviders);
         ADD_TEST(TST_HarnessFeatures::testChatRegenerateAndEdit);
@@ -504,6 +505,27 @@ private:
 
     // ------------------------------------------------------------ application knowledge
 
+    TEST_FUNCTION(testKnowledgeBulkTopics)
+    {
+        TEST_START;
+
+        QtLLM::Client client(QtLLM::Provider::Ollama, "http://127.0.0.1:9");
+        QtLLM::AppKnowledge help(&client);
+        help.setTopics({{"a", "A", "text a", {}}, {"b", "B", "text b", {}}, {"", "x", "no id", {}},
+                        {"a", "A2", "text a2", {}}});
+        TEST_COMPARE(help.topicIds(), QStringList({"b", "a"}));   // repeated id replaced, moved last
+        TEST_ASSERT(client.toolNames().contains("app_help_search"));
+        TEST_COMPARE(help.read({{"id", "a"}})["text"].toString(), QString("text a2"));
+
+        help.addTopics({{"c", "", "text c", {}}, {"b", "B2", "text b2", {}}});
+        TEST_COMPARE(help.topicIds(), QStringList({"a", "c", "b"}));
+        TEST_COMPARE(help.read({{"id", "b"}})["text"].toString(), QString("text b2"));
+
+        help.setTopics({});
+        TEST_ASSERT(help.topicIds().isEmpty());
+        TEST_ASSERT(!client.toolNames().contains("app_help_search"));
+    }
+
     TEST_FUNCTION(testKnowledgeTopics)
     {
         TEST_START;
@@ -546,15 +568,20 @@ private:
         TEST_ASSERT(file.open(QIODevice::WriteOnly));
         file.write("# Keyboard shortcuts\nCtrl+E exports.\n");
         file.close();
-        TEST_COMPARE(help.addTopicsFromDirectory(dir.path()), 1);
+        QFile file2(dir.filePath("themes.txt"));
+        TEST_ASSERT(file2.open(QIODevice::WriteOnly));
+        file2.write("Dark themes\nSwitch in the View menu.\n");
+        file2.close();
+        TEST_COMPARE(help.addTopicsFromDirectory(dir.path()), 2);
         found = help.search({{"query", "keyboard"}})["topics"].toArray();
         TEST_COMPARE(found[0].toObject()["title"].toString(), QString("Keyboard shortcuts"));
+        TEST_COMPARE(help.read({{"id", "themes"}})["title"].toString(), QString("Dark themes"));
 
         // Switched off: the tools go, the topics stay.
         help.setEnabled(false);
         TEST_ASSERT(!client.toolNames().contains("app_help_search"));
         help.setEnabled(true);
-        TEST_COMPARE(help.topicIds().size(), 4);
+        TEST_COMPARE(help.topicIds().size(), 5);
         TEST_ASSERT(client.toolNames().contains("app_help_read"));
     }
 

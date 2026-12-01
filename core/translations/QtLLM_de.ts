@@ -286,6 +286,10 @@
         <translation>Wählen Sie ein Modell.</translation>
     </message>
     <message>
+        <source>No models available on this server.</source>
+        <translation>Auf diesem Server sind keine Modelle verfügbar.</translation>
+    </message>
+    <message>
         <source>The model &quot;%1&quot; is not available in this application.</source>
         <translation>Das Modell „%1“ ist in dieser Anwendung nicht verfügbar.</translation>
     </message>

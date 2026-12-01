@@ -236,6 +236,7 @@ bool ClaudeCodeProtocol::cancelTurn()
 {
     if (!m_turnInProgress)
         return false;
+    ++m_cancelCount;
     if (m_process) {
         m_process->disconnect(this);
         m_process->kill();
@@ -366,8 +367,9 @@ void ClaudeCodeProtocol::onProcessOutput()
     if (!m_streamingEnabled)
         return;
 
+    const quint64 cancelCount = m_cancelCount;
     int end;
-    while ((end = m_stdout.indexOf('\n', m_stdoutParsed)) >= 0) {
+    while (cancelCount == m_cancelCount && (end = m_stdout.indexOf('\n', m_stdoutParsed)) >= 0) {
         const QByteArray line = m_stdout.mid(m_stdoutParsed, end - m_stdoutParsed);
         m_stdoutParsed = end + 1;
         if (!line.contains("text_delta"))

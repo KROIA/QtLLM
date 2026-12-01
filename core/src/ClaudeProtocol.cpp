@@ -75,6 +75,9 @@ void ClaudeProtocol::setApiKey(const QString& apiKey)
 void ClaudeProtocol::setUrl(const QUrl& url)
 {
     m_url = url;
+    // A model list requested from the old endpoint must not answer for this one.
+    m_modelsTransport->abort();
+    m_modelsFetchInProgress = false;
 }
 
 void ClaudeProtocol::setAccessTokenProvider(AccessTokenProvider provider)
@@ -237,8 +240,9 @@ void ClaudeProtocol::onStreamChunk(const QByteArray& data)
     // of the buffer, so a chunk boundary inside an event (or inside a UTF-8
     // sequence) is harmless.
     m_streamBuffer.replace("\r\n", "\n");
+    const quint64 cancelCount = m_cancelCount;
     int end;
-    while ((end = m_streamBuffer.indexOf("\n\n")) >= 0) {
+    while (cancelCount == m_cancelCount && (end = m_streamBuffer.indexOf("\n\n")) >= 0) {
         const QByteArray block = m_streamBuffer.left(end);
         m_streamBuffer.remove(0, end + 2);
 
@@ -358,6 +362,7 @@ bool ClaudeProtocol::cancelTurn()
 {
     if (!m_turnInProgress)
         return false;
+    ++m_cancelCount;
     m_transport->abort();
     m_pendingTurns.clear();
     rollbackFailedTurn();
@@ -901,6 +906,7 @@ QString ClaudeProtocol::assembleText(const QJsonArray& content) const
 
 void ClaudeProtocol::onTransportError(const QString& message)
 {
+    emit transportFailed();
     failTurn(message);
 }
 
@@ -985,8 +991,10 @@ void ClaudeProtocol::onModelsReplyReceived(const QByteArray& data)
         if (!id.isEmpty())
             models.append(id);
     }
-    if (models.isEmpty())
+    if (!root["data"].isArray()) {
         qWarning() << "ClaudeProtocol: model list unavailable:" << data.left(200);
+        emit modelsFetchFailed();
+    }
     emit modelsFetched(models);
 }
 
@@ -994,6 +1002,7 @@ void ClaudeProtocol::onModelsTransportError(const QString& message)
 {
     m_modelsFetchInProgress = false;
     qWarning() << "ClaudeProtocol: model list unavailable:" << message;
+    emit modelsFetchFailed();
     emit modelsFetched({});
 }
 

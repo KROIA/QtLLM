@@ -267,10 +267,14 @@ void Client::connectProtocol()
     connect(m_protocol, &ProtocolBase::responseReady,   this, &Client::onProtocolResponseReady);
     // The summary written during a compaction is not an answer to the user:
     // neither its text nor its (refused) tool calls are passed on.
+    // Nothing is passed on once no turn is running: a protocol may still be
+    // working through data it had already received when the turn was cancelled.
     connect(m_protocol, &ProtocolBase::responseDelta, this, [this](const QString& text) {
-        if (!m_compacting)
+        if (!m_compacting && m_turnsInFlight > 0)
             emit responseDelta(text);
     });
+    connect(m_protocol, &ProtocolBase::modelsFetchFailed, this, [this]() { m_modelsFetchFailed = true; });
+    connect(m_protocol, &ProtocolBase::transportFailed, this, [this]() { setAvailable(false); });
     connect(m_protocol, &ProtocolBase::statsReady,      this, &Client::onProtocolStatsReady);
     connect(m_protocol, &ProtocolBase::toolInvoked, this, [this](const QString& name, const QJsonObject& input) {
         if (!m_compacting)
@@ -286,6 +290,10 @@ void Client::connectProtocol()
     // Only what the application allows is passed on - to the settings
     // dialog, to the automatic fallback, to an agent's model resolution.
     connect(m_protocol, &ProtocolBase::modelsFetched, this, [this](const QStringList& models) {
+        // An empty list from a server that answered is still "available"; a
+        // failed fetch announces itself through modelsFetchFailed() first.
+        setAvailable(!m_modelsFetchFailed);
+        m_modelsFetchFailed = false;
         QStringList allowed;
         for (const QString& name : models) {
             if (isModelAllowed(name))
@@ -320,7 +328,12 @@ void Client::onProtocolResponseReady(const QString& text)
         finishCompaction(text);
         return;
     }
-    m_turnsInFlight = qMax(0, m_turnsInFlight - 1);
+    // A turn that was cancelled while its answer was on the way.
+    if (m_turnsInFlight == 0)
+        return;
+    setAvailable(true);
+    --m_turnsInFlight;
+    updateBusy();
     QJsonObject msg;
     msg["role"]    = "assistant";
     msg["content"] = text;
@@ -367,7 +380,10 @@ void Client::onProtocolError(const QString& errorMessage)
         emit compactionFailed(errorMessage);
         return;
     }
-    m_turnsInFlight = qMax(0, m_turnsInFlight - 1);
+    if (m_turnsInFlight == 0)
+        return;   // a turn that was cancelled
+    --m_turnsInFlight;
+    updateBusy();
 
     // The turn that triggered this error never got an assistant reply - drop
     // the dangling user message so this (separate, simplified) history copy
@@ -375,8 +391,31 @@ void Client::onProtocolError(const QString& errorMessage)
     if (!m_history.isEmpty() && m_history.last().toObject()["role"].toString() == "user")
         m_history.removeAt(m_history.size() - 1);
 
-    emit errorOccurred(errorMessage);
+    failPrompt(errorMessage);
     emit contextChanged();
+}
+
+void Client::failPrompt(const QString& message)
+{
+    emit responseFailed(message);
+    emit errorOccurred(message);
+}
+
+void Client::updateBusy()
+{
+    const bool busy = m_turnsInFlight > 0;
+    if (busy == m_busy)
+        return;
+    m_busy = busy;
+    emit busyChanged(busy);
+}
+
+void Client::setAvailable(bool available)
+{
+    if (available == m_available)
+        return;
+    m_available = available;
+    emit availabilityChanged(available);
 }
 
 bool Client::modelMatches(const QString& model, const QStringList& patterns)
@@ -448,6 +487,7 @@ void Client::setApiKey(const QString& apiKey)
 
 void Client::setEndpointUrl(const QString& url)
 {
+    setAvailable(false);   // another endpoint: unknown until fetchAvailableModels() reports
     const QUrl u(url);
     if (auto* claude = qobject_cast<ClaudeProtocol*>(m_protocol)) {
         claude->setUrl(u);
@@ -493,6 +533,8 @@ void Client::setProvider(Provider provider, const QString& url, const QString& a
     syncToolsToProtocol();
     m_compacting = false;
     m_turnsInFlight = 0;
+    updateBusy();
+    setAvailable(false);
     m_messagesAfterCompaction = 0;
     m_promptsDuringCompaction.clear();
 
@@ -1136,19 +1178,19 @@ void Client::sendPrompt(const QString& userMessage, const QList<QImage>& promptI
 
     if (m_costLimitUsd > 0.0 && m_lastStats.sessionCostUsd >= m_costLimitUsd) {
         emit costLimitReached(m_lastStats.sessionCostUsd);
-        emit errorOccurred(QStringLiteral("The cost limit of $%1 for this conversation is reached "
+        failPrompt(QStringLiteral("The cost limit of $%1 for this conversation is reached "
                                           "($%2 spent). Start a new conversation to continue.")
                                .arg(m_costLimitUsd, 0, 'f', 2)
                                .arg(m_lastStats.sessionCostUsd, 0, 'f', 2));
         return;
     }
     if (!isModelAllowed(m_currentModel)) {
-        emit errorOccurred(QStringLiteral("The model \"%1\" may not be used in this application. "
+        failPrompt(QStringLiteral("The model \"%1\" may not be used in this application. "
                                           "Choose another one in the settings.").arg(m_currentModel));
         return;
     }
     if (!pictures.isEmpty() && !m_protocol->supportsImageInput()) {
-        emit errorOccurred(QStringLiteral("This provider cannot take pictures. The message was not sent."));
+        failPrompt(QStringLiteral("This provider cannot take pictures. The message was not sent."));
         return;
     }
     QJsonObject encoded;
@@ -1165,6 +1207,7 @@ void Client::sendPrompt(const QString& userMessage, const QList<QImage>& promptI
     m_toolCallsThisTurn = 0;
     m_limitSignalEmitted = false;
     ++m_turnsInFlight;
+    updateBusy();
     if (m_compacting)
         m_promptsDuringCompaction.append(userMessage);   // re-attached once the summary is in
     // ponytail: pictures of a prompt sent while a summary is being written
@@ -1254,6 +1297,7 @@ void Client::sendToolMessage(const QString& toolName, const QJsonObject& input)
     m_toolCallsThisTurn = 0;
     m_limitSignalEmitted = false;
     ++m_turnsInFlight;
+    updateBusy();
     m_protocol->beginTurn(notification);
 }
 
@@ -1262,6 +1306,7 @@ void Client::cancelRequest()
     if (!m_protocol->cancelTurn())
         return;
     m_turnsInFlight = 0;
+    updateBusy();
     if (m_compacting) {
         m_compacting = false;
         m_promptsDuringCompaction.clear();
@@ -1279,6 +1324,7 @@ void Client::clearConversation()
     // history that is being emptied here.
     cancelRequest();
     m_turnsInFlight = 0;
+    updateBusy();
     m_messagesAfterCompaction = 0;
     m_history = QJsonArray();
     m_protocol->clearHistory();

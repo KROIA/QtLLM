@@ -148,7 +148,9 @@ Execution order per tool call: **call cap → validation → consent → handler
 | `setCostLimitUsd(double)` | Stop sending once the conversation has cost that much; signal `costLimitReached(spent)` |
 | `setParallelToolCalls(bool)` | false: the model is asked to call one tool at a time |
 | `sendToolMessage(QString toolName, QJsonObject input)` | Start a model turn from application code, formatted as a tool event (e.g. "timer finished"). Costs tokens like any request |
-| `cancelRequest()` | Abort the turn in flight: request cancelled, queued prompts dropped, the unanswered prompt removed from the history. Emits `requestFinished()` only. A handler already running is not interrupted |
+| `cancelRequest()` | Abort the turn in flight: request cancelled, queued prompts dropped, the unanswered prompt removed from the history. Emits `requestFinished()` only; nothing more of the turn is delivered once it returns, even deltas already received and still being parsed (cancelling inside a `responseDelta` handler stops the rest). A handler already running is not interrupted |
+| `isBusy()` | `true` while a chat turn runs: from `sendPrompt()` until `responseReady`, a turn error or `cancelRequest()` (queued prompts keep it `true`; compaction does not count) |
+| `isAvailable()` | Whether the endpoint is believed reachable. Unknown = `false` until evidence: `fetchAvailableModels()` getting a model list from the server (`true`, also an empty one - a reachable server without models is available, `modelsAvailable({})` says it has none) or failing - no connection, or an answer that is no model list (`false`); a successful turn (`true`); a turn failing at network level - connection refused, timeout (`false`). An HTTP error answer (400/401/model not found) changes nothing. Reset to `false` by `setProvider()` / `setEndpointUrl()`; the host re-probes with `fetchAvailableModels()` (the constructor and `setProvider()` already do). Never polled by the library |
 | `clearConversation()` | Reset history and session statistics. Tools and settings are kept |
 | `conversationHistory()` | `QJsonArray` of `{role, content}` messages |
 | `exportConversation()` | Rich JSON export: raw messages (incl. `tool_use`/`tool_result` blocks), usage statistics, per-turn timeline |
@@ -178,11 +180,14 @@ using ContextWindowResolver = std::function<int(const QString& provider, const Q
 | `responseReady(QString text)` | Final LLM reply after all tool calls in the turn are resolved |
 | `toolInvoked(QString name, QJsonObject input)` | Just before a registered handler is called |
 | `toolCompleted(QString name, QJsonObject result)` | After a handler returns |
-| `errorOccurred(QString message)` | Network, HTTP, or parse error — `requestFinished` also fires |
+| `errorOccurred(QString message)` | Network, HTTP, or parse error — `requestFinished` also fires. Kept for compatibility; prefer `responseFailed` |
+| `responseFailed(QString message)` | A chat turn failed (counterpart of `responseReady`); also when `sendPrompt()` refuses to send (cost limit, model not allowed, no picture support). Not emitted for model-list failures |
+| `busyChanged(bool busy)` | `isBusy()` changed; emitted before the turn's `responseReady` / `errorOccurred` |
+| `availabilityChanged(bool available)` | `isAvailable()` changed |
 | `requestStarted()` | Each HTTP send, including tool-loop re-sends |
 | `requestFinished()` | Turn fully resolved (success or error) |
 | `statsUpdated(UsageStats stats)` | Once per completed turn with token counts, timing, and cost |
-| `modelsAvailable(QStringList models)` | Result of `fetchAvailableModels()` |
+| `modelsAvailable(QStringList models)` | Result of `fetchAvailableModels()`. Empty = the fetch failed (`isAvailable()` is then `false`) or the server answered but offers no models (`isAvailable()` stays `true`). A fetch still running when `setEndpointUrl()` / `setProvider()` is called is dropped, so the next fetch reports for the new endpoint |
 | `modelChanged(QString model)` | The active model changed — including the automatic correction when the provider does not offer the configured one. Connect this to keep your own model UI honest |
 | `toolCallLimitReached(int limit)` | Once per turn when the tool-call cap is exceeded |
 | `toolsChanged()` | A tool was added or removed, or one of its switches changed |
@@ -1318,6 +1323,7 @@ Registers `app_help_search(query)` and `app_help_read(id, offset)` while there i
 | Method | Description |
 |---|---|
 | `addTopic(id, title, text, keywords = {})` | Adding an id again replaces the topic |
+| `setTopics(list)` / `addTopics(list)` | Replace all / append `AppKnowledge::Topic {id, title, text, keywords}` entries in one pass with one tool sync (use for bulk loading; an existing or repeated id is replaced) |
 | `addTopicsFromDirectory(path)` | Every `*.md` / `*.txt` file: file name without extension = id, first line (without a leading `#`) = title. Returns the number added |
 | `removeTopic(id)` / `clear()` | Remove one topic / all of them. Without topics the tools are withdrawn |
 | `topicIds()` | The ids of all topics |
@@ -1375,7 +1381,8 @@ The library never throws. All errors surface through the `errorOccurred(QString)
 | Response cut off (`max_tokens`) | `responseReady` with a `[Response truncated ...]` note; a half-written tool call is dropped from the history |
 | Model declines (`refusal`) | Emits `errorOccurred`; the prompt is removed from the history |
 | Tool loop exceeds 25 rounds | `responseReady` with a `[Stopped: tool-use iteration limit ...]` note |
-| Model list unavailable | `modelsAvailable({})`; logged, no `errorOccurred` |
+| Model list unavailable | `modelsAvailable({})`, `isAvailable()` becomes `false`; logged, no `errorOccurred` |
+| Server answers with an empty model list | `modelsAvailable({})`, `isAvailable()` stays `true`; the Settings dialog shows "No models available on this server." |
 | Malformed JSON | Emits `errorOccurred`, does not crash |
 | `Provider::Claude` without API key and without `AccessTokenProvider` | Emits `errorOccurred` immediately; nothing is sent |
 | `AccessTokenProvider` returns an empty token | Emits `errorOccurred` with `Not signed in - ...`; nothing is sent, the prompt is removed from the history |

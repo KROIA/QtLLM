@@ -182,8 +182,34 @@ public:
     // prompts are dropped and the unanswered prompt is removed from the
     // history. requestFinished() is emitted; responseReady() and
     // errorOccurred() are not. A tool handler that is already running is not
-    // interrupted - its result is discarded.
+    // interrupted - its result is discarded. Once this returns, nothing more
+    // of the cancelled turn is delivered - not even answer text that was
+    // already received and is still being processed (cancelling from inside a
+    // responseDelta() handler stops the remaining deltas).
     void cancelRequest();
+
+    // True while a chat turn is running: from sendPrompt() until
+    // responseReady(), a turn error, or cancelRequest(). Prompts queued behind
+    // the running one keep it true. Compaction is not a chat turn.
+    // busyChanged() is emitted only when the value changes, before the
+    // responseReady()/errorOccurred() of the turn that ended it.
+    bool isBusy() const { return m_busy; }
+
+    // Whether the endpoint is believed to be reachable. Unknown counts as
+    // false until the first evidence:
+    //  - fetchAvailableModels() got a model list from the server: true, also
+    //    for an empty one (a reachable server without models is available;
+    //    modelsAvailable({}) says it has none);
+    //  - fetchAvailableModels() failed - no connection, or an answer that is
+    //    no model list: false;
+    //  - a successful turn: true;
+    //  - a turn failing at the network level - connection refused, timeout: false.
+    // An HTTP error answer (400, 401, model not found) proves a server is
+    // there and changes nothing. Reset to false by setProvider() and
+    // setEndpointUrl(); the application probes again by calling
+    // fetchAvailableModels() (the constructor and setProvider() already do).
+    // The client never polls: the host decides when to re-check.
+    bool isAvailable() const { return m_available; }
 
     // Register a tool the LLM can call. The handler is called synchronously when the LLM invokes the tool.
     void registerTool(const Tool& tool, ToolHandler handler);
@@ -434,7 +460,16 @@ signals:
     // An asynchronous tool reporting what it is doing (ToolCompletion::progress).
     void toolProgress(const QString& toolName, const QString& statusText);
     // Covers network errors, HTTP errors, and parse failures; requestFinished is also emitted.
+    // Kept for compatibility; a turn failure is reported by responseFailed() too.
     void errorOccurred(const QString& errorMessage);
+    // A chat turn failed (the counterpart of responseReady()). Also emitted
+    // when sendPrompt() refuses to send (cost limit, model not allowed, no
+    // picture support).
+    void responseFailed(const QString& message);
+    // isBusy() changed.
+    void busyChanged(bool busy);
+    // isAvailable() changed.
+    void availabilityChanged(bool available);
     // Emitted once per HTTP send, including tool-loop re-sends.
     void requestStarted();
     // Emitted when the turn is fully resolved (after final response or error).
@@ -487,6 +522,9 @@ private:
     void syncToolsToProtocol();
     bool usesOpenAiToolFormat() const;   // Ollama and OpenAI-compatible servers
     void refreshContextInfo();  // debounced; called after every contextChanged()
+    void updateBusy();          // m_busy from m_turnsInFlight
+    void setAvailable(bool available);
+    void failPrompt(const QString& message);   // responseFailed() + errorOccurred()
 
     struct RegisteredTool {
         QJsonObject claudeSchema;   // toApiObject() format
@@ -549,6 +587,9 @@ private:
     ContextPolicy                 m_contextPolicy;
     bool                          m_compacting = false;
     int                           m_turnsInFlight = 0;          // prompts sent, not yet answered
+    bool                          m_busy = false;
+    bool                          m_available = false;
+    bool                          m_modelsFetchFailed = false;   // set between modelsFetchFailed() and modelsFetched()
     int                           m_tokensBeforeCompaction = 0;
     QJsonArray                    m_historyBeforeCompaction;    // restored if the summary fails
     QStringList                   m_promptsDuringCompaction;    // sent while summarizing; re-attached after

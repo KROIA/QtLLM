@@ -31,6 +31,18 @@ public:
     // again replaces the topic.
     void addTopic(const QString& id, const QString& title, const QString& text,
                   const QStringList& keywords = QStringList());
+    struct Topic
+    {
+        QString     id;
+        QString     title;   // empty: the id is used
+        QString     text;
+        QStringList keywords;
+    };
+    // Replace all topics / append topics in one pass with one tool sync. As with
+    // addTopic an id that exists (or repeats in the list) is replaced; the
+    // replacing topic goes to the end. Topics without an id are skipped.
+    void setTopics(const QList<Topic>& topics);
+    void addTopics(const QList<Topic>& topics);
     // Every *.md and *.txt file in the directory becomes a topic: the file
     // name without extension is the id, the first line (without a leading
     // '#') the title. Returns the number of topics added.
@@ -48,14 +60,6 @@ public:
     QJsonObject read(const QJsonObject& args) const;
 
 private:
-    struct Topic
-    {
-        QString     id;
-        QString     title;
-        QString     text;
-        QStringList keywords;
-    };
-
     void syncTools();
 
     QPointer<Client> m_client;

@@ -63,6 +63,11 @@ void OllamaProtocol::setSystemPrompt(const QString& systemPrompt)
 void OllamaProtocol::setUrl(const QUrl& url)
 {
     m_url = url;
+    // A model list requested from the old endpoint must not answer for this one.
+    m_modelsTransport->abort();
+    m_capabilityTransport->abort();
+    m_modelsPendingCapabilityCheck.clear();
+    m_modelsFetchInProgress = false;
 }
 
 void OllamaProtocol::setTools(const QList<QJsonObject>& toolSchemas,
@@ -155,8 +160,9 @@ void OllamaProtocol::sendRequest()
 void OllamaProtocol::onStreamChunk(const QByteArray& data)
 {
     m_streamBuffer += data;
+    const quint64 cancelCount = m_cancelCount;
     int end;
-    while ((end = m_streamBuffer.indexOf('\n')) >= 0) {
+    while (cancelCount == m_cancelCount && (end = m_streamBuffer.indexOf('\n')) >= 0) {
         const QByteArray line = m_streamBuffer.left(end).trimmed();
         m_streamBuffer.remove(0, end + 1);
         if (!line.isEmpty())
@@ -214,6 +220,7 @@ bool OllamaProtocol::cancelTurn()
 {
     if (!m_turnInProgress)
         return false;
+    ++m_cancelCount;
     m_transport->abort();
     m_pendingTurns.clear();
     rollbackFailedTurn();
@@ -519,6 +526,7 @@ QJsonArray OllamaProtocol::extractFallbackToolCall(const QString& text) const
 
 void OllamaProtocol::onTransportError(const QString& message)
 {
+    emit transportFailed();
     failTurn(message);
 }
 
@@ -549,6 +557,7 @@ void OllamaProtocol::onModelsReplyReceived(const QByteArray& data)
     if (doc.isNull()) {
         m_modelsFetchInProgress = false;
         qWarning() << "OllamaProtocol: model list unavailable:" << data.left(200);
+        emit modelsFetchFailed();
         emit modelsFetched({});
         return;
     }
@@ -557,6 +566,7 @@ void OllamaProtocol::onModelsReplyReceived(const QByteArray& data)
     if (root.contains("error")) {
         m_modelsFetchInProgress = false;
         qWarning() << "OllamaProtocol: model list unavailable:" << root["error"].toString();
+        emit modelsFetchFailed();
         emit modelsFetched({});
         return;
     }
@@ -577,6 +587,7 @@ void OllamaProtocol::onModelsTransportError(const QString& message)
 {
     m_modelsFetchInProgress = false;
     qWarning() << "OllamaProtocol: model list unavailable:" << message;
+    emit modelsFetchFailed();
     emit modelsFetched({});
 }
 

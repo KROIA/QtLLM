@@ -82,6 +82,9 @@ void OpenAiProtocol::setUrl(const QString& url)
         base += QStringLiteral("/v1");
     m_baseUrl = base;
     m_rejectedFields.clear();
+    // A model list requested from the old endpoint must not answer for this one.
+    m_modelsTransport->abort();
+    m_modelsFetchInProgress = false;
 }
 
 void OpenAiProtocol::setTools(const QList<QJsonObject>& toolSchemas,
@@ -244,8 +247,9 @@ void OpenAiProtocol::onStreamChunk(const QByteArray& data)
         return;   // handled as a whole in onStreamFinished()
 
     // Only complete lines leave the buffer: a chunk may end mid-line.
+    const quint64 cancelCount = m_cancelCount;
     int end;
-    while ((end = m_streamBuffer.indexOf('\n')) >= 0) {
+    while (cancelCount == m_cancelCount && (end = m_streamBuffer.indexOf('\n')) >= 0) {
         const QByteArray line = m_streamBuffer.left(end).trimmed();
         m_streamBuffer.remove(0, end + 1);
         handleStreamLine(line);
@@ -600,6 +604,7 @@ bool OpenAiProtocol::cancelTurn()
 {
     if (!m_turnInProgress)
         return false;
+    ++m_cancelCount;
     m_transport->abort();
     m_pendingTurns.clear();
     rollbackFailedTurn();
@@ -651,6 +656,7 @@ void OpenAiProtocol::rollbackFailedTurn()
 
 void OpenAiProtocol::onTransportError(const QString& message)
 {
+    emit transportFailed();
     failTurn(message);
 }
 
@@ -692,13 +698,16 @@ void OpenAiProtocol::onModelsReplyReceived(const QByteArray& data)
 {
     m_modelsFetchInProgress = false;
     QStringList models;
-    for (const QJsonValue& val : QJsonDocument::fromJson(data).object()["data"].toArray()) {
+    const QJsonObject root = QJsonDocument::fromJson(data).object();
+    if (!root["data"].isArray()) {
+        qWarning() << "OpenAiProtocol: model list unavailable:" << data.left(200);
+        emit modelsFetchFailed();
+    }
+    for (const QJsonValue& val : root["data"].toArray()) {
         const QString id = val.toObject()["id"].toString();
         if (!id.isEmpty())
             models.append(id);
     }
-    if (models.isEmpty())
-        qWarning() << "OpenAiProtocol: model list unavailable:" << data.left(200);
     emit modelsFetched(models);
 }
 
@@ -706,6 +715,7 @@ void OpenAiProtocol::onModelsTransportError(const QString& message)
 {
     m_modelsFetchInProgress = false;
     qWarning() << "OpenAiProtocol: model list unavailable:" << message;
+    emit modelsFetchFailed();
     emit modelsFetched({});
 }
 

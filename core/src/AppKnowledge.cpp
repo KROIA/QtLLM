@@ -8,6 +8,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QRegularExpression>
+#include <QSet>
 #include <algorithm>
 
 namespace QtLLM
@@ -44,9 +45,37 @@ void AppKnowledge::addTopic(const QString& id, const QString& title, const QStri
     syncTools();
 }
 
+void AppKnowledge::setTopics(const QList<Topic>& topics)
+{
+    m_topics.clear();
+    addTopics(topics);
+}
+
+void AppKnowledge::addTopics(const QList<Topic>& topics)
+{
+    // Last occurrence of an id wins, like sequential addTopic calls.
+    QSet<QString> seen;
+    QList<Topic> fresh;
+    for (int i = topics.size() - 1; i >= 0; --i) {
+        Topic topic = topics[i];
+        if (topic.id.isEmpty() || seen.contains(topic.id))
+            continue;
+        seen.insert(topic.id);
+        if (topic.title.isEmpty())
+            topic.title = topic.id;
+        fresh.append(topic);
+    }
+    std::reverse(fresh.begin(), fresh.end());
+    m_topics.erase(std::remove_if(m_topics.begin(), m_topics.end(),
+                                  [&seen](const Topic& t) { return seen.contains(t.id); }),
+                   m_topics.end());
+    m_topics += fresh;
+    syncTools();
+}
+
 int AppKnowledge::addTopicsFromDirectory(const QString& path)
 {
-    int added = 0;
+    QList<Topic> topics;
     const QDir dir(path);
     for (const QFileInfo& info : dir.entryInfoList({QStringLiteral("*.md"), QStringLiteral("*.txt")},
                                                    QDir::Files, QDir::Name)) {
@@ -57,10 +86,10 @@ int AppKnowledge::addTopicsFromDirectory(const QString& path)
         QString title = text.section(QLatin1Char('\n'), 0, 0).trimmed();
         while (title.startsWith(QLatin1Char('#')))
             title.remove(0, 1);
-        addTopic(info.completeBaseName(), title.trimmed(), text);
-        ++added;
+        topics.append({info.completeBaseName(), title.trimmed(), text, {}});
     }
-    return added;
+    addTopics(topics);
+    return topics.size();
 }
 
 void AppKnowledge::removeTopic(const QString& id)

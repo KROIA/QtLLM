@@ -595,6 +595,9 @@ namespace QtLLM
             break;
         }
 
+        m_modelFetchFailed = false;
+        connect(m_modelFetchProtocol, &ProtocolBase::modelsFetchFailed,
+                this, [this]() { m_modelFetchFailed = true; });
         connect(m_modelFetchProtocol, &ProtocolBase::modelsFetched,
                 this, &SettingsDialog::setAvailableModels);
         m_modelFetchProtocol->fetchModels();
@@ -607,6 +610,7 @@ namespace QtLLM
             m_modelHintLabel->setText(model().isEmpty()
                 ? tr("Choose a model.")
                 : tr("The model \"%1\" is not available in this application.").arg(model()));
+            m_modelHintLabel->setStyleSheet("color: #c0392b;");
             m_modelHintLabel->setVisible(true);
             m_tabWidget->setCurrentIndex(0);
             return false;
@@ -865,6 +869,15 @@ namespace QtLLM
 
     void SettingsDialog::setAvailableModels(const QStringList& fetched)
     {
+        // A server that answered with an empty list is reachable: say so
+        // instead of leaving the box blank (a failed fetch says nothing here).
+        if (fetched.isEmpty() && !m_modelFetchFailed) {
+            m_modelHintLabel->setText(tr("No models available on this server."));
+            m_modelHintLabel->setStyleSheet(QString());   // information, not an error
+            m_modelHintLabel->setVisible(true);
+        } else {
+            m_modelHintLabel->setVisible(false);
+        }
         QString current = m_modelCombo->currentText();
         // Only what the application allows for this provider.
         QStringList models;

@@ -102,8 +102,13 @@ public:
     virtual void fetchModels() = 0;
 
 signals:
-    // Emitted when fetchModels() completes; empty list on error.
+    // Emitted when fetchModels() completes. An empty list is either a failed
+    // fetch (modelsFetchFailed() came just before) or a reachable server that
+    // offers no models.
     void modelsFetched(const QStringList& models);
+    // fetchModels() failed: no connection, or an answer that is no model list.
+    // Always followed by modelsFetched({}).
+    void modelsFetchFailed();
     void responseReady(const QString& assembledText);
     // A piece of answer text as it arrives. Text written before a tool call is
     // streamed too; responseReady() still carries the final answer in full.
@@ -111,6 +116,10 @@ signals:
     void toolInvoked(const QString& toolName, const QJsonObject& input);
     void toolCompleted(const QString& toolName, const QJsonObject& result);
     void errorOccurred(const QString& message);
+    // A turn failed at the network level (no connection, no or a broken
+    // answer from the transport) - emitted just before errorOccurred(). Not
+    // emitted for an HTTP error answer such as 400/401/404.
+    void transportFailed();
     void requestStarted();
     void requestFinished();
     // Emitted once per completed turn (after requestFinished) with full token and cost data.
@@ -120,6 +129,10 @@ protected:
     Effort m_effort = Effort::Default;
     bool   m_streamingEnabled = true;
     bool   m_parallelToolCalls = true;
+    // Incremented by every cancelTurn(). A loop that works through data it has
+    // already received (stream parsing) remembers it and stops when it changes:
+    // a handler of one of its own signals may have cancelled - and started - a turn.
+    quint64 m_cancelCount = 0;
 };
 
 } // namespace QtLLM

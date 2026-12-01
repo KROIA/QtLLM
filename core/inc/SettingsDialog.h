@@ -240,6 +240,7 @@ namespace QtLLM
         QPushButton*      m_compactNowButton = nullptr;
 
         QPointer<Client>          m_client;
+        bool                      m_modelFetchFailed = false;   // the last fetch failed (vs. an empty list)
         QPointer<ProtocolBase>    m_modelFetchProtocol;  // throwaway, see fetchModelsForCurrentProvider()
         ToolSettingsWidget*       m_toolSettings = nullptr;
         // The ScriptsWidget, or an empty page in a build without scripting.

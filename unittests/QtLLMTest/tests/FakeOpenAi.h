@@ -33,6 +33,8 @@ struct FakeOpenAi
     bool               silent = false;
     // Send each reply in two pieces, cut in the middle of the body.
     bool               splitWrites = false;
+    // GET /v1/models answers with an empty list.
+    bool               noModels = false;
     // Last member on purpose: destroyed first, closing the sockets whose
     // handlers still use the members above.
     QTcpServer         server;
@@ -138,8 +140,9 @@ private:
                 return;
             reply = replies.isEmpty() ? Reply{"{}", 500} : replies.dequeue();
         } else if (requestLine.startsWith("GET /v1/models ")) {
-            reply = Reply{QJsonDocument(QJsonObject{{"object", "list"}, {"data", QJsonArray{
-                QJsonObject{{"id", "m1"}}, QJsonObject{{"id", "m2"}}}}}).toJson(QJsonDocument::Compact), 200};
+            const QJsonArray listed = noModels ? QJsonArray()
+                : QJsonArray{QJsonObject{{"id", "m1"}}, QJsonObject{{"id", "m2"}}};
+            reply = Reply{QJsonDocument(QJsonObject{{"object", "list"}, {"data", listed}}).toJson(QJsonDocument::Compact), 200};
         }
         const QByteArray contentType = reply.body.startsWith("data:") ? "text/event-stream" : "application/json";
         const QByteArray response = "HTTP/1.1 " + QByteArray::number(reply.status) + " X\r\nContent-Type: "
