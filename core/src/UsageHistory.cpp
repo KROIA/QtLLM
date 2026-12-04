@@ -1,4 +1,5 @@
 #include "UsageHistory.h"
+#include "DataDirectory.h"
 
 #include <QDir>
 #include <QFile>
@@ -30,6 +31,7 @@ struct UsageHistoryStore
     QVector<UsageSample>  samples;
     bool                  loaded = false;
     QList<UsageHistory*>  instances;
+    QString               path;
 };
 
 // ponytail: stores live for the process lifetime (normally exactly one path);
@@ -56,9 +58,14 @@ UsageHistory::~UsageHistory()
 
 void UsageHistory::attachStore()
 {
-    UsageHistoryStore*& store = sharedStores()[defaultFilePath()];
-    if (!store)
+    // Resolved once here: a later setDataDirectory() must not split this
+    // instance between the store of one file and writes to another.
+    const QString path = defaultFilePath();
+    UsageHistoryStore*& store = sharedStores()[path];
+    if (!store) {
         store = new UsageHistoryStore;
+        store->path = path;
+    }
     store->instances.append(this);
     m_store = store;
 }
@@ -92,11 +99,10 @@ QString UsageHistory::defaultFilePath() const
 {
     if (!m_filePath.isEmpty())
         return m_filePath;
-    // Intentionally global (GenericDataLocation has no org/app suffix) so all
+    // Intentionally global by default (no org/app suffix) so all
     // QtLLM-consuming apps for this user share one usage history file.
     // Pre-existing per-app files under AppDataLocation are not migrated (future).
-    QString base = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
-    return base + "/QtLLM/usage_history.jsonl";
+    return dataDirectory() + QStringLiteral("/usage_history.jsonl");
 }
 
 void UsageHistory::loadFromFile() const
@@ -104,7 +110,7 @@ void UsageHistory::loadFromFile() const
     QVector<UsageSample>& samples = m_store->samples;
     samples.clear();
 
-    QString path = defaultFilePath();
+    const QString path = m_store->path;
     QFile file(path);
     if (!file.exists())
         return;
@@ -158,7 +164,7 @@ void UsageHistory::append(const UsageSample& sample)
     }
     store().samples.append(s);
 
-    QString path = defaultFilePath();
+    const QString path = m_store->path;
     QDir().mkpath(QFileInfo(path).absolutePath());
 
     QFile file(path);
@@ -277,7 +283,7 @@ void UsageHistory::clear()
 {
     m_store->samples.clear();
     m_store->loaded = true;
-    QString path = defaultFilePath();
+    const QString path = m_store->path;
     QFile::remove(path);
 }
 

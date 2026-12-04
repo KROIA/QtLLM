@@ -8,6 +8,7 @@
 #include "Tool.h"
 #include "ContextUsageBar.h"
 #include "AgentsWidget.h"
+#include "CredentialStore.h"
 #include "TranslationsInternal.h"
 #if SH_LIBRARY_AVAILABLE == 1
 #include "ScriptEngine.h"
@@ -36,13 +37,15 @@ namespace QtLLM
             SettingsDialog::Provider provider;
             const char*              text;
         };
+        // Translated where they are shown (SettingsDialog::tr).
         const ProviderEntry kProviders[] = {
-            {SettingsDialog::Provider::Claude, "Claude (Anthropic API key)"},
-            {SettingsDialog::Provider::Ollama, "Ollama (local models)"},
-            {SettingsDialog::Provider::Foundry, "Microsoft Foundry (Claude)"},
-            {SettingsDialog::Provider::ClaudeSubscription, "Claude subscription (Claude Code login)"},
+            {SettingsDialog::Provider::Claude, QT_TRANSLATE_NOOP("QtLLM::SettingsDialog", "Claude (Anthropic API key)")},
+            {SettingsDialog::Provider::Ollama, QT_TRANSLATE_NOOP("QtLLM::SettingsDialog", "Ollama (local models)")},
+            {SettingsDialog::Provider::Foundry, QT_TRANSLATE_NOOP("QtLLM::SettingsDialog", "Microsoft Foundry (Claude)")},
+            {SettingsDialog::Provider::ClaudeSubscription,
+             QT_TRANSLATE_NOOP("QtLLM::SettingsDialog", "Claude subscription (Claude Code login)")},
             {SettingsDialog::Provider::OpenAICompatible,
-             "OpenAI-compatible server (LM Studio, llama.cpp, vLLM, ...)"},
+             QT_TRANSLATE_NOOP("QtLLM::SettingsDialog", "OpenAI-compatible server (LM Studio, llama.cpp, vLLM, ...)")},
         };
     }
 
@@ -60,7 +63,7 @@ namespace QtLLM
 
     void SettingsDialog::setupUI()
     {
-        setWindowTitle("LLM Settings");
+        setWindowTitle(tr("LLM Settings"));
         setMinimumSize(600, 500);
 
         QVBoxLayout* mainLayout = new QVBoxLayout(this);
@@ -74,51 +77,46 @@ namespace QtLLM
         m_formLayout = formLayout;
 
         m_providerCombo = new QComboBox(settingsPage);
-        m_providerCombo->addItem("Claude (Anthropic API key)", int(Provider::Claude));
-        m_providerCombo->addItem("Ollama (local models)", int(Provider::Ollama));
-        m_providerCombo->addItem("Microsoft Foundry (Claude)", int(Provider::Foundry));
-        m_providerCombo->addItem("Claude subscription (Claude Code login)",
-                                 int(Provider::ClaudeSubscription));
-        m_providerCombo->addItem("OpenAI-compatible server (LM Studio, llama.cpp, vLLM, ...)",
-                                 int(Provider::OpenAICompatible));
-        formLayout->addRow("Provider:", m_providerCombo);
+        for (const ProviderEntry& entry : kProviders)
+            m_providerCombo->addItem(tr(entry.text), int(entry.provider));
+        formLayout->addRow(tr("Provider:"), m_providerCombo);
 
-        m_apiKeyLabel = new QLabel("API Key:", settingsPage);
+        m_apiKeyLabel = new QLabel(tr("API Key:"), settingsPage);
         m_apiKeyEdit = new QLineEdit(settingsPage);
         m_apiKeyEdit->setEchoMode(QLineEdit::Password);
         formLayout->addRow(m_apiKeyLabel, m_apiKeyEdit);
 
-        m_endpointUrlLabel = new QLabel("Endpoint URL:", settingsPage);
+        m_endpointUrlLabel = new QLabel(tr("Endpoint URL:"), settingsPage);
         m_endpointUrlEdit = new QLineEdit(settingsPage);
         m_endpointUrlEdit->setText("https://api.anthropic.com/v1/messages");
         formLayout->addRow(m_endpointUrlLabel, m_endpointUrlEdit);
 
-        m_foundryKeyLabel = new QLabel("Foundry API Key:", settingsPage);
+        m_foundryKeyLabel = new QLabel(tr("Foundry API Key:"), settingsPage);
         m_foundryKeyEdit = new QLineEdit(settingsPage);
         m_foundryKeyEdit->setEchoMode(QLineEdit::Password);
         formLayout->addRow(m_foundryKeyLabel, m_foundryKeyEdit);
 
-        m_foundryUrlLabel = new QLabel("Foundry Endpoint:", settingsPage);
+        m_foundryUrlLabel = new QLabel(tr("Foundry Endpoint:"), settingsPage);
         m_foundryUrlEdit = new QLineEdit(settingsPage);
         m_foundryUrlEdit->setPlaceholderText(
             "https://<resource>.services.ai.azure.com/anthropic");
         formLayout->addRow(m_foundryUrlLabel, m_foundryUrlEdit);
 
-        m_openAiUrlLabel = new QLabel("Server URL:", settingsPage);
+        m_openAiUrlLabel = new QLabel(tr("Server URL:"), settingsPage);
         m_openAiUrlEdit = new QLineEdit(settingsPage);
         m_openAiUrlEdit->setObjectName("qtllm_openAiUrl");
         m_openAiUrlEdit->setText("http://localhost:1234/v1");
-        m_openAiUrlEdit->setToolTip("Base URL of the server's OpenAI-compatible API, e.g. "
-                                    "http://localhost:1234/v1 (LM Studio) or http://localhost:11434/v1 (Ollama)");
+        m_openAiUrlEdit->setToolTip(tr("Base URL of the server's OpenAI-compatible API, e.g. "
+                                       "http://localhost:1234/v1 (LM Studio) or http://localhost:11434/v1 (Ollama)"));
         formLayout->addRow(m_openAiUrlLabel, m_openAiUrlEdit);
 
-        m_openAiKeyLabel = new QLabel("API Key (optional):", settingsPage);
+        m_openAiKeyLabel = new QLabel(tr("API Key (optional):"), settingsPage);
         m_openAiKeyEdit = new QLineEdit(settingsPage);
         m_openAiKeyEdit->setObjectName("qtllm_openAiKey");
         m_openAiKeyEdit->setEchoMode(QLineEdit::Password);
         formLayout->addRow(m_openAiKeyLabel, m_openAiKeyEdit);
 
-        m_subscriptionLabel = new QLabel("Login:", settingsPage);
+        m_subscriptionLabel = new QLabel(tr("Login:"), settingsPage);
         m_subscriptionStatusLabel = new QLabel(settingsPage);
         m_subscriptionStatusLabel->setWordWrap(true);
         m_subscriptionStatusLabel->setTextFormat(Qt::RichText);
@@ -127,11 +125,11 @@ namespace QtLLM
         m_modelCombo = new QComboBox(settingsPage);
         m_modelCombo->setEditable(true);
         m_modelCombo->setEditText(Client::defaultModel(QtLLM::Provider::Claude));
-        m_detectModelsBtn = new QPushButton(QString::fromUtf16(u"Modelle laden"), settingsPage);
+        m_detectModelsBtn = new QPushButton(tr("Load models"), settingsPage);
         auto* modelRow = new QHBoxLayout();
         modelRow->addWidget(m_modelCombo, 1);
         modelRow->addWidget(m_detectModelsBtn);
-        formLayout->addRow("Model:", modelRow);
+        formLayout->addRow(tr("Model:"), modelRow);
 
         // Shown when Apply is refused because of the model.
         m_modelHintLabel = new QLabel(settingsPage);
@@ -142,18 +140,18 @@ namespace QtLLM
         formLayout->addRow(QString(), m_modelHintLabel);
 
         m_effortCombo = new QComboBox(settingsPage);
-        m_effortCombo->addItem("Model default", int(Effort::Default));
-        m_effortCombo->addItem("Low - fastest, cheapest", int(Effort::Low));
-        m_effortCombo->addItem("Medium", int(Effort::Medium));
-        m_effortCombo->addItem("High", int(Effort::High));
-        m_effortCombo->addItem("Extra high", int(Effort::XHigh));
-        m_effortCombo->addItem("Maximum", int(Effort::Max));
-        m_effortCombo->setToolTip("How much the model thinks before answering. Lower is faster and "
-                                  "cheaper; raise it for hard multi-step tasks.");
+        m_effortCombo->addItem(tr("Model default"), int(Effort::Default));
+        m_effortCombo->addItem(tr("Low - fastest, cheapest"), int(Effort::Low));
+        m_effortCombo->addItem(tr("Medium"), int(Effort::Medium));
+        m_effortCombo->addItem(tr("High"), int(Effort::High));
+        m_effortCombo->addItem(tr("Extra high"), int(Effort::XHigh));
+        m_effortCombo->addItem(tr("Maximum"), int(Effort::Max));
+        m_effortCombo->setToolTip(tr("How much the model thinks before answering. Lower is faster and "
+                                     "cheaper; raise it for hard multi-step tasks."));
         m_effortCombo->setObjectName("qtllm_effortCombo");
-        formLayout->addRow("Effort:", m_effortCombo);
+        formLayout->addRow(tr("Effort:"), m_effortCombo);
 
-        m_ollamaUrlLabel = new QLabel("Ollama URL:", settingsPage);
+        m_ollamaUrlLabel = new QLabel(tr("Ollama URL:"), settingsPage);
         m_ollamaUrlEdit = new QLineEdit(settingsPage);
         m_ollamaUrlEdit->setText("http://localhost:11434");
         formLayout->addRow(m_ollamaUrlLabel, m_ollamaUrlEdit);
@@ -161,9 +159,9 @@ namespace QtLLM
         m_systemPromptEdit = new QTextEdit(settingsPage);
         m_systemPromptEdit->setMinimumHeight(80);
         m_systemPromptEdit->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-        formLayout->addRow("System Prompt:", m_systemPromptEdit);
+        formLayout->addRow(tr("System Prompt:"), m_systemPromptEdit);
 
-        m_fontSizeLabel = new QLabel("Font Size:", settingsPage);
+        m_fontSizeLabel = new QLabel(tr("Font Size:"), settingsPage);
         m_fontSizeSpinBox = new QSpinBox(settingsPage);
         m_fontSizeSpinBox->setRange(50, 200);
         m_fontSizeSpinBox->setValue(100);
@@ -171,24 +169,23 @@ namespace QtLLM
         m_fontSizeSpinBox->setSingleStep(10);
         formLayout->addRow(m_fontSizeLabel, m_fontSizeSpinBox);
 
-        m_showToolCallsCheck = new QCheckBox(
-            QString::fromUtf16(u"Tool-Calls im Chat anzeigen"), settingsPage);
-        m_showToolCallsCheck->setToolTip(QString::fromUtf16(
-            u"Debug: zeigt jeden Tool-Call als aufklappbare Karte im Chat "
-            u"(Name, Beschreibung, Parameter, Ergebnis)."));
-        formLayout->addRow("Debug:", m_showToolCallsCheck);
+        m_showToolCallsCheck = new QCheckBox(tr("Show tool calls in the chat"), settingsPage);
+        m_showToolCallsCheck->setToolTip(tr(
+            "Debug: shows every tool call as a collapsible card in the chat "
+            "(name, description, parameters, result)."));
+        formLayout->addRow(tr("Debug:"), m_showToolCallsCheck);
 
         settingsLayout->addLayout(formLayout, 1);
         settingsLayout->addStretch();
 
-        m_tabWidget->addTab(settingsPage, "Settings");
+        m_tabWidget->addTab(settingsPage, tr("Settings"));
 
         // ---- Tools tab ----
         // All registered tools with a check box each, once a Client is bound
         // via setClient(). The same widget serves applications that have a
         // settings window of their own.
         m_toolSettings = new ToolSettingsWidget(this);
-        m_tabWidget->addTab(m_toolSettings, "Tools");
+        m_tabWidget->addTab(m_toolSettings, tr("Tools"));
 
         // ---- Scripts tab ----
         // Hidden until setScripting() binds a script engine.
@@ -197,11 +194,11 @@ namespace QtLLM
 #else
         m_scriptsPage = new QWidget(this);
 #endif
-        m_tabWidget->addTab(m_scriptsPage, "Scripts");
+        m_tabWidget->addTab(m_scriptsPage, tr("Scripts"));
 
-        // ---- Statistik tab ----
+        // ---- Statistics tab ----
         m_statsWidget = new UsageStatsWidget(this);
-        m_tabWidget->addTab(m_statsWidget, QString::fromUtf16(u"Statistik"));
+        m_tabWidget->addTab(m_statsWidget, tr("Statistics"));
 
         // ---- Context tab ----
         QWidget* contextPage = new QWidget(this);
@@ -217,10 +214,10 @@ namespace QtLLM
         contextLayout->addWidget(m_contextDetailsLabel);
 
         // How large the conversation may get, and what happens then.
-        QGroupBox* policyBox = new QGroupBox("Context management", contextPage);
+        QGroupBox* policyBox = new QGroupBox(tr("Context management"), contextPage);
         QFormLayout* policyForm = new QFormLayout(policyBox);
 
-        m_fullWindowCheck = new QCheckBox("Use the model's full context window", policyBox);
+        m_fullWindowCheck = new QCheckBox(tr("Use the model's full context window"), policyBox);
         m_fullWindowCheck->setChecked(true);
         policyForm->addRow(m_fullWindowCheck);
 
@@ -228,27 +225,27 @@ namespace QtLLM
         m_contextLimitSpin->setRange(8000, 2000000);
         m_contextLimitSpin->setSingleStep(10000);
         m_contextLimitSpin->setValue(300000);
-        m_contextLimitSpin->setSuffix(" tokens");
+        m_contextLimitSpin->setSuffix(tr(" tokens"));
         m_contextLimitSpin->setGroupSeparatorShown(true);
         m_contextLimitSpin->setEnabled(false);
-        m_contextLimitSpin->setToolTip(
+        m_contextLimitSpin->setToolTip(tr(
             "The context to work with. A model with a 1,000,000 token window can be held at "
-            "300,000: turns get cheaper and the usage bar fills up against this figure.");
-        policyForm->addRow("Context limit:", m_contextLimitSpin);
+            "300,000: turns get cheaper and the usage bar fills up against this figure."));
+        policyForm->addRow(tr("Context limit:"), m_contextLimitSpin);
 
-        m_autoCompactCheck = new QCheckBox("Compact the conversation automatically at the limit", policyBox);
-        m_autoCompactCheck->setToolTip(
-            "Starts when the conversation reaches 90 % of the limit, so the next turn still fits.");
+        m_autoCompactCheck = new QCheckBox(tr("Compact the conversation automatically at the limit"), policyBox);
+        m_autoCompactCheck->setToolTip(tr(
+            "Starts when the conversation reaches 90 % of the limit, so the next turn still fits."));
         policyForm->addRow(m_autoCompactCheck);
 
         m_strategyCombo = new QComboBox(policyBox);
-        m_strategyCombo->addItem("Summarize the conversation (recommended)",
+        m_strategyCombo->addItem(tr("Summarize the conversation (recommended)"),
                                  int(ContextPolicy::Strategy::Summarize));
-        m_strategyCombo->addItem("Drop the oldest messages (no request, nothing remembered)",
+        m_strategyCombo->addItem(tr("Drop the oldest messages (no request, nothing remembered)"),
                                  int(ContextPolicy::Strategy::DropOldest));
-        policyForm->addRow("Strategy:", m_strategyCombo);
+        policyForm->addRow(tr("Strategy:"), m_strategyCombo);
 
-        m_compactNowButton = new QPushButton("Compact now", policyBox);
+        m_compactNowButton = new QPushButton(tr("Compact now"), policyBox);
         m_compactNowButton->setEnabled(false);
         policyForm->addRow(m_compactNowButton);
 
@@ -268,13 +265,13 @@ namespace QtLLM
         contextLayout->addWidget(policyBox);
         contextLayout->addStretch();
 
-        m_tabWidget->addTab(contextPage, "Context");
+        m_tabWidget->addTab(contextPage, tr("Context"));
 
         // ---- Agents tab ----
         // Binds to the global AgentRegistry, so it lists every background agent
         // in the process without the host app wiring anything up.
         m_agentsWidget = new AgentsWidget(this);
-        m_tabWidget->addTab(m_agentsWidget, "Agents");
+        m_tabWidget->addTab(m_agentsWidget, tr("Agents"));
         // By Tab: the tabs are not in the order of the enum.
         m_tabPages = {settingsPage, m_toolSettings, m_statsWidget, contextPage, m_agentsWidget, m_scriptsPage};
         updateScriptsTab();
@@ -451,7 +448,7 @@ namespace QtLLM
             m_providerCombo->clear();
             for (const ProviderEntry& entry : kProviders) {
                 if (providerPolicy(entry.provider).offered)
-                    m_providerCombo->addItem(QString::fromLatin1(entry.text), int(entry.provider));
+                    m_providerCombo->addItem(tr(entry.text), int(entry.provider));
             }
             const int index = m_providerCombo->findData(int(before));
             m_providerCombo->setCurrentIndex(index >= 0 ? index : 0);
@@ -507,31 +504,31 @@ namespace QtLLM
     void SettingsDialog::refreshSubscriptionStatus()
     {
         if (ClaudeCodeProtocol::findExecutable().isEmpty()) {
-            m_subscriptionStatusLabel->setText(
+            m_subscriptionStatusLabel->setText(tr(
                 "<span style='color:#c0392b;'>Claude Code is not installed.</span> Install it from "
                 "<a href='https://claude.com/claude-code'>claude.com/claude-code</a>, run "
-                "<code>claude</code> in a terminal and log in with your claude.ai account.");
+                "<code>claude</code> in a terminal and log in with your claude.ai account."));
             return;
         }
-        m_subscriptionStatusLabel->setText("Checking Claude Code login...");
+        m_subscriptionStatusLabel->setText(tr("Checking Claude Code login..."));
         ClaudeCodeProtocol::queryAuthStatus(this, [this](const QJsonObject& status) {
             if (!status["loggedIn"].toBool()) {
-                m_subscriptionStatusLabel->setText(
+                m_subscriptionStatusLabel->setText(tr(
                     "<span style='color:#c0392b;'>Not logged in.</span> Run <code>claude</code> "
-                    "in a terminal and use <code>/login</code> with your claude.ai account.");
+                    "in a terminal and use <code>/login</code> with your claude.ai account."));
                 return;
             }
             const QString plan = status["subscriptionType"].toString();
             if (plan.isEmpty()) {
                 // Logged in, but with an API key / Console account: usage is
                 // then billed per token, which is not what this option promises.
-                m_subscriptionStatusLabel->setText(QString(
+                m_subscriptionStatusLabel->setText(tr(
                     "<span style='color:#b9770e;'>Claude Code is logged in via %1, not a "
                     "claude.ai subscription</span> - requests are billed to that account.")
                     .arg(status["authMethod"].toString().toHtmlEscaped()));
                 return;
             }
-            m_subscriptionStatusLabel->setText(QString(
+            m_subscriptionStatusLabel->setText(tr(
                 "<span style='color:#1e8449;'>Logged in</span> as %1 (%2 plan). Requests use "
                 "your subscription's limits; no API key is needed.")
                 .arg(status["email"].toString().toHtmlEscaped(), plan.toHtmlEscaped()));
@@ -620,6 +617,7 @@ namespace QtLLM
 #if SH_LIBRARY_AVAILABLE == 1
         scriptsWidget()->apply();
 #endif
+        saveStoredKeys();
         emit settingsApplied();
         return true;
     }
@@ -631,9 +629,62 @@ namespace QtLLM
         scriptsWidget()->refresh();
 #endif
         refreshContextTab();
+        loadStoredKeys();   // before the model fetch, which uses the keys
         emit detectModelsRequested();  // back-compat: apps may still react to this
         fetchModelsForCurrentProvider();
         QDialog::showEvent(event);
+    }
+
+    void SettingsDialog::setCredentialStore(CredentialStore* store)
+    {
+        m_credentials = store;
+        if (!store) {
+            for (const KeyField& field : keyFields()) {
+                field.edit->setReadOnly(false);
+                field.edit->setToolTip(QString());
+            }
+        }
+        loadStoredKeys();
+    }
+
+    QList<SettingsDialog::KeyField> SettingsDialog::keyFields() const
+    {
+        return {{Provider::Claude, CredentialStore::Claude, m_apiKeyEdit},
+                {Provider::Foundry, CredentialStore::Foundry, m_foundryKeyEdit},
+                {Provider::OpenAICompatible, CredentialStore::OpenAICompatible, m_openAiKeyEdit}};
+    }
+
+    void SettingsDialog::loadStoredKeys()
+    {
+        if (!m_credentials)
+            return;
+        for (const KeyField& field : keyFields()) {
+            if (!providerPolicy(field.provider).endpointEditable)
+                continue;
+            const QString id = QString::fromLatin1(field.id);
+            // A key from the environment wins over the file, so editing it
+            // here would change nothing: shown, but locked.
+            const bool fromEnv = m_credentials->fromEnvironment(id);
+            field.edit->setReadOnly(fromEnv);
+            field.edit->setToolTip(fromEnv ? tr("Set by the environment variable %1.")
+                                                 .arg(CredentialStore::environmentVariable(id))
+                                           : QString());
+            const QString key = m_credentials->key(id);
+            if (!key.isEmpty())
+                field.edit->setText(key);
+        }
+    }
+
+    void SettingsDialog::saveStoredKeys()
+    {
+        if (!m_credentials)
+            return;
+        for (const KeyField& field : keyFields()) {
+            const QString id = QString::fromLatin1(field.id);
+            // An environment key is not copied into the file.
+            if (providerPolicy(field.provider).endpointEditable && !m_credentials->fromEnvironment(id))
+                m_credentials->setKey(id, field.edit->text());
+        }
     }
 
     void SettingsDialog::setClient(Client* client)
@@ -651,8 +702,8 @@ namespace QtLLM
     {
         if (!m_client) {
             m_contextBar->setBreakdown(ContextBreakdown{});
-            m_contextDetailsLabel->setText(
-                "No client bound - call SettingsDialog::setClient() to show live context usage here.");
+            m_contextDetailsLabel->setText(tr(
+                "No client bound - call SettingsDialog::setClient() to show live context usage here."));
             return;
         }
 
@@ -660,7 +711,7 @@ namespace QtLLM
         m_contextBar->setBreakdown(b);
 
         const bool exact = b.exactUsedTokens >= 0;
-        m_contextDetailsLabel->setText(QString(
+        m_contextDetailsLabel->setText(tr(
             "<b>System prompt:</b> ~%1 tokens<br>"
             "<b>Tools:</b> ~%2 tokens<br>"
             "<b>Messages:</b> ~%3 tokens<br>"
@@ -675,8 +726,8 @@ namespace QtLLM
             .arg(b.contextWindowTokens)
             .arg(100.0 * b.bestUsedTokens() / qMax(b.contextWindowTokens, 1), 0, 'f', 1)
             .arg(exact
-                ? "Total is confirmed by the provider's own tokenizer API."
-                : "Total is still an estimate too - waiting on the provider's tokenizer API."));
+                ? tr("Total is confirmed by the provider's own tokenizer API.")
+                : tr("Total is still an estimate too - waiting on the provider's tokenizer API.")));
     }
 
     void SettingsDialog::refreshToolsTab()

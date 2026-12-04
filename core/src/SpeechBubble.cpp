@@ -1,6 +1,7 @@
 #include "SpeechBubble.h"
 #include "GuideOverlay.h"
 
+#include <QAbstractItemView>
 #include <QAbstractScrollArea>
 #include <QApplication>
 #include <QBitmap>
@@ -328,9 +329,9 @@ void SpeechBubble::reposition()
             return;
         }
         m_anchorRect = place.rect;
-        // An item's clip is its view's viewport; a widget, point or rect: the scroll areas around it.
+        // An item's or a provider's clip is its view's viewport; a widget, point or rect: the scroll areas around it.
         const QJsonObject& ref = m_anchor.ref;
-        m_viewClip = ref.isEmpty() || ref.contains("at") || ref.contains("rect")
+        m_viewClip = !m_anchor.provider && (ref.isEmpty() || ref.contains("at") || ref.contains("rect"))
             ? scrollClip(m_anchor.widget, window) : place.clip;
         if (!m_anchor.clip)
         {
@@ -658,6 +659,32 @@ QString BubbleManager::showBubble(const QPoint& windowPoint, const QString& text
     return addBubble(new SpeechBubble(m_window, windowPoint, text, title, number, placement));
 }
 
+QString BubbleManager::showBubble(QAbstractItemView* view, const QModelIndex& index, const QString& text,
+                                  const QString& title, int number, SpeechBubble::Placement placement)
+{
+    if (!view || !index.isValid() || index.model() != view->model())
+        return QString();
+    return showBubble(UiAnchor::fromIndex(view, index), text, title, number, placement);
+}
+
+QString BubbleManager::showBubble(QWidget* viewport, std::function<std::optional<QRect>()> anchorRect,
+                                  const QString& text, const QString& title, int number,
+                                  SpeechBubble::Placement placement)
+{
+    if (!anchorRect)
+        return QString();
+    return showBubble(UiAnchor::fromProvider(viewport, std::move(anchorRect)), text, title, number, placement);
+}
+
+void BubbleManager::updateAnchors()
+{
+    for (const QPointer<SpeechBubble>& b : m_bubbles)
+    {
+        if (b)
+            b->reposition();
+    }
+}
+
 bool BubbleManager::closeBubble(const QString& id)
 {
     SpeechBubble* b = bubble(id);
@@ -715,7 +742,8 @@ QJsonArray BubbleManager::describe() const
         {
             entry["target"] = target->objectName().isEmpty()
                 ? QString::fromLatin1(target->metaObject()->className()) : target->objectName();
-            if (!b->anchor().toJson().isEmpty())
+            // A provider's rect has no JSON form.
+            if (!b->anchor().provider && !b->anchor().toJson().isEmpty())
                 entry["item"] = b->anchor().toJson();
         }
         else

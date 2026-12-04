@@ -1,4 +1,5 @@
 #include "OAuth2Session.h"
+#include "Dpapi.h"
 #include <QCryptographicHash>
 #include <QDesktopServices>
 #include <QJsonArray>
@@ -15,17 +16,6 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QSaveFile>
-
-#ifdef Q_OS_WIN
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#include <dpapi.h>
-#ifdef _MSC_VER
-#pragma comment(lib, "crypt32.lib")
-#endif
-#endif
 
 namespace QtLLM {
 
@@ -82,38 +72,18 @@ void sendHttp(QTcpSocket* socket, int status, const QByteArray& reason, const QB
 // is no comparable per-user store in reach, so the file stays plain and owner-only.
 const QByteArray kStoreMagic = QByteArrayLiteral("QTLLM-OAUTH2-1") + '\n';
 
-#ifdef Q_OS_WIN
+// sizeof keeps the terminating NUL in the entropy, as stores written so far expect.
 const char kDpapiEntropy[] = "QtLLM.OAuth2Session";
 
 QByteArray protect(const QByteArray& plain)
 {
-    DATA_BLOB in{DWORD(plain.size()), reinterpret_cast<BYTE*>(const_cast<char*>(plain.constData()))};
-    DATA_BLOB entropy{DWORD(sizeof(kDpapiEntropy)), reinterpret_cast<BYTE*>(const_cast<char*>(kDpapiEntropy))};
-    DATA_BLOB out{};
-    if (!CryptProtectData(&in, L"QtLLM OAuth2 session", &entropy, nullptr, nullptr,
-                          CRYPTPROTECT_UI_FORBIDDEN, &out))
-        return {};
-    const QByteArray result(reinterpret_cast<const char*>(out.pbData), int(out.cbData));
-    LocalFree(out.pbData);
-    return result;
+    return Dpapi::protect(plain, QByteArray(kDpapiEntropy, sizeof(kDpapiEntropy)), L"QtLLM OAuth2 session");
 }
 
 QByteArray unprotect(const QByteArray& sealed)
 {
-    DATA_BLOB in{DWORD(sealed.size()), reinterpret_cast<BYTE*>(const_cast<char*>(sealed.constData()))};
-    DATA_BLOB entropy{DWORD(sizeof(kDpapiEntropy)), reinterpret_cast<BYTE*>(const_cast<char*>(kDpapiEntropy))};
-    DATA_BLOB out{};
-    if (!CryptUnprotectData(&in, nullptr, &entropy, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out))
-        return {};
-    const QByteArray result(reinterpret_cast<const char*>(out.pbData), int(out.cbData));
-    SecureZeroMemory(out.pbData, out.cbData);
-    LocalFree(out.pbData);
-    return result;
+    return Dpapi::unprotect(sealed, QByteArray(kDpapiEntropy, sizeof(kDpapiEntropy)));
 }
-#else
-QByteArray protect(const QByteArray& plain)    { return plain; }
-QByteArray unprotect(const QByteArray& sealed) { return sealed; }
-#endif
 
 } // namespace
 

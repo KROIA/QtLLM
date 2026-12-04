@@ -1,9 +1,11 @@
 #include "ClaudeCodeProtocol.h"
+#include "DataDirectory.h"
 #include "ToolResult.h"
 
 #include <QDebug>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QProcess>
 #include <QProcessEnvironment>
@@ -19,20 +21,11 @@ namespace {
 
 const char* const kMcpServerName = "qtllm";
 
+QString s_executablePath;
+
 // Aliases the CLI resolves to the newest model of each family.
 const QStringList kModelAliases = {QStringLiteral("sonnet"), QStringLiteral("opus"),
                                    QStringLiteral("haiku"), QStringLiteral("fable")};
-
-// Directory the CLI runs in. Its conversations are stored per working
-// directory, so a private one keeps them out of whatever project the host
-// application happens to be started from.
-QString workingDirectory()
-{
-    const QString dir = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
-                        + QStringLiteral("/QtLLM/claude-code");
-    QDir().mkpath(dir);
-    return dir;
-}
 
 // The subscription login only wins when nothing else is configured: an API
 // key or a cloud-provider switch in the environment silently takes
@@ -105,9 +98,31 @@ ClaudeCodeProtocol::~ClaudeCodeProtocol()
     QFile::remove(m_mcpConfigPath);
 }
 
+// The CLI stores its conversations per working directory, so a private one
+// keeps them out of whatever project the host application was started from.
+QString ClaudeCodeProtocol::workingDirectory()
+{
+    const QString dir = dataDirectory() + QStringLiteral("/claude-code");
+    QDir().mkpath(dir);
+    return dir;
+}
+
+void ClaudeCodeProtocol::setExecutablePath(const QString& path) { s_executablePath = path; }
+QString ClaudeCodeProtocol::executablePath()                     { return s_executablePath; }
+
 QString ClaudeCodeProtocol::findExecutable()
 {
-    QString path = QStandardPaths::findExecutable(QStringLiteral("claude"));
+    QString path = s_executablePath;
+    if (path.isEmpty())
+        path = qEnvironmentVariable("QTLLM_CLAUDE_EXECUTABLE");
+    if (!path.isEmpty()) {
+        // Checks the exec bit, and on Windows appends PATHEXT suffixes to a
+        // name without one ("C:/tools/claude" -> claude.exe / claude.cmd).
+        const QFileInfo info(path);
+        return QStandardPaths::findExecutable(info.fileName(), {info.absolutePath()});
+    }
+
+    path = QStandardPaths::findExecutable(QStringLiteral("claude"));
     if (path.isEmpty()) {
         // The native installer's location, which a GUI process started before
         // the installer ran does not have on its PATH yet.

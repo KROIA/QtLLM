@@ -18,7 +18,8 @@
 ##      Tools): <Qt>/Tools/OpenSSL for 1.1.1, <Qt>/Tools/OpenSSLv3 for 3.x
 ##   3. The Shining Light "Win64 OpenSSL" packages under Program Files
 ##   4. Git for Windows (C:/Program Files/Git/mingw64/bin)
-##   5. PATH
+##   5. Qt's MinGW toolchain: <Qt>/Tools/mingw*_64/opt/bin, newest first
+##   6. PATH
 ##
 ## -DQTLLM_DEPLOY_OPENSSL=OFF switches the copying off, for an application
 ## that ships OpenSSL its own way.
@@ -73,6 +74,20 @@ function(dep LIBRARY_MACRO_NAME SHARED_LIB STATIC_LIB STATIC_PROFILE_LIB INCLUDE
         # Git for Windows brings a self-contained OpenSSL (1.1.1 in older
         # versions, 3.x in newer ones), and is on about every developer's PC.
         "C:/Program Files/Git/mingw64/bin")
+
+    # The Qt online installer puts the pair into its MinGW toolchain on some
+    # machines. NATURAL so that mingw1310_64 comes before mingw810_64.
+    if(QT_INSTALL_BASE)
+        set(_mingw_base "${QT_INSTALL_BASE}")
+    else()
+        set(_mingw_base "C:/Qt")
+    endif()
+    file(GLOB _mingw_dirs LIST_DIRECTORIES true "${_mingw_base}/Tools/mingw*_64")
+    list(SORT _mingw_dirs COMPARE NATURAL ORDER DESCENDING)
+    foreach(_mingw_dir ${_mingw_dirs})
+        list(APPEND _dirs "${_mingw_dir}/opt/bin")
+    endforeach()
+
     list(LENGTH _dirs _known_dirs)
     file(TO_CMAKE_PATH "$ENV{PATH}" _path_dirs)
     list(APPEND _dirs ${_path_dirs})

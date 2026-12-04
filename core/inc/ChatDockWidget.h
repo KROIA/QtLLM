@@ -231,9 +231,10 @@ namespace QtLLM
         bool m_isLoading = false;
         int m_fontSizePercent = 100;
 
-        QString m_assistantName = QStringLiteral("Assistant");
-        QString m_userName = QStringLiteral("You");
-        QString m_cancelledText = QStringLiteral("Request cancelled.");
-        QString m_busyWarningText = QStringLiteral("Please wait — a response is still being processed.");
+        // Defaults are set (translated) in the constructor.
+        QString m_assistantName;
+        QString m_userName;
+        QString m_cancelledText;
+        QString m_busyWarningText;
     };
 }

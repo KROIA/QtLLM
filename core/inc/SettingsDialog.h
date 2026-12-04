@@ -31,6 +31,7 @@ namespace QtLLM
     class UsageHistory;
     class UsageStatsWidget;
     class ContextUsageBar;
+    class CredentialStore;
     class ProtocolBase;
     class AgentsWidget;
     class ToolSettingsWidget;
@@ -137,6 +138,12 @@ namespace QtLLM
         // Toggles are applied in one batch when Apply is clicked.
         void setClient(Client* client);
 
+        // Keep the API keys in a CredentialStore: the key fields are filled
+        // from it when the dialog is shown and written back on Apply. Keys of
+        // providers whose endpoint belongs to the application are left alone.
+        // The store must outlive the dialog; nullptr detaches it.
+        void setCredentialStore(CredentialStore* store);
+
         // The Tools tab's list, e.g. to hide the tools the application locked
         // (ToolSettingsWidget::setLockedToolsVisible). Which tools the user may
         // switch at all is decided on the Client: setToolUserConfigurable().
@@ -170,7 +177,7 @@ namespace QtLLM
 
     signals:
         void settingsApplied();
-        // Emitted when the user clicks "Modelle laden".
+        // Emitted when the user clicks "Load models".
         void detectModelsRequested();
 
     private slots:
@@ -200,6 +207,11 @@ namespace QtLLM
         // protocol instance just to list models, then discards it.
         void fetchModelsForCurrentProvider();
         void refreshSubscriptionStatus();
+        // Provider, store id and key field of each provider that has a key.
+        struct KeyField { Provider provider; const char* id; QLineEdit* edit; };
+        QList<KeyField> keyFields() const;
+        void loadStoredKeys();
+        void saveStoredKeys();
 
         QComboBox*   m_providerCombo = nullptr;
         QLineEdit*   m_apiKeyEdit = nullptr;
@@ -254,5 +266,6 @@ namespace QtLLM
         QMap<int, ProviderPolicy> m_policies;       // by Provider
         QSet<int>                 m_lockedFields;   // by Field
         QSet<int>                 m_hiddenFields;
+        CredentialStore*          m_credentials = nullptr;
     };
 }

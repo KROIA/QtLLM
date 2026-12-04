@@ -94,6 +94,20 @@ public:
 
     static QUrl defaultLiteLlmUrl();
 
+    // Whether a Client calls fetchOnlinePricing() on its own (default true;
+    // once per process, by the first Client created while this is on). Set
+    // false before creating any Client for offline/local-only use (e.g.
+    // Ollama); manual fetchOnlinePricing() calls are unaffected.
+    void setAutoFetch(bool enabled);
+    bool autoFetch() const;
+
+    // What Client calls on connect: fetches once per process, only while
+    // autoFetch() is true; a call while it is off doesn't use up the once.
+    void autoFetchOnce();
+
+    // Number of fetchOnlinePricing() calls so far, automatic or manual.
+    int fetchRequestCount() const;
+
     // Location of the on-disk cache written by fetchOnlinePricing().
     QString cacheFilePath() const;
 
@@ -116,6 +130,9 @@ private:
     QMap<QString, ModelPricing>  m_userTable;    // setPricing entries
     QMap<QString, ModelPricing>  m_loadedTable;  // LiteLLM / online data
     QNetworkAccessManager*       m_networkManager = nullptr;
+    bool                         m_autoFetch = true;
+    bool                         m_autoFetched = false;
+    int                          m_fetchRequestCount = 0;
 };
 
 } // namespace QtLLM

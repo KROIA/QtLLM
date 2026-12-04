@@ -14,6 +14,8 @@
 #include <QCoreApplication>
 #include <QTimer>
 #include <QRegularExpression>
+#include <QMutex>
+#include <QThread>
 #include <QThreadPool>
 #include <algorithm>
 #include <atomic>
@@ -109,9 +111,47 @@ QJsonArray simplifiedHistory(const QJsonArray& messages)
 
 // ------------------------------------------------------------ ToolCompletion
 
+// What outlives a Client for those that report to it from other threads. A
+// QPointer is no use across threads: the client may be destroyed between the
+// check and the use.
+struct ClientLifetime
+{
+    QMutex            mutex;
+    Client*           client = nullptr;     // nullptr once ~Client began; written under mutex
+    std::atomic<bool> shuttingDown{false};
+};
+
+namespace {
+
+// Calls fn(client) on the client's thread: at once when already there,
+// queued from any other. Nothing once the client is going away.
+template <typename Fn>
+void onClientThread(const QSharedPointer<ClientLifetime>& lifetime, Fn fn)
+{
+    QMutexLocker lock(&lifetime->mutex);
+    Client* client = lifetime->client;
+    if (!client)
+        return;
+    if (QThread::currentThread() == client->thread()) {
+        // The owner thread alone destroys the client, so it stays alive
+        // without the lock - and fn may do anything, also finish another call.
+        lock.unlock();
+        fn(client);
+        return;
+    }
+    // Posted under the lock, which ~Client takes first: the client is alive
+    // here, and an event still waiting when it is destroyed is dropped.
+    QMetaObject::invokeMethod(client, [lifetime, fn]() {
+        if (lifetime->client)
+            fn(lifetime->client);
+    }, Qt::QueuedConnection);
+}
+
+} // namespace
+
 struct ToolCompletion::State
 {
-    QPointer<Client>                        client;
+    QSharedPointer<ClientLifetime>          lifetime;
     QString                                 toolName;
     std::function<void(const QJsonObject&)> deliver;   // runs on the GUI thread
     std::atomic<bool>                       finished{false};
@@ -119,30 +159,19 @@ struct ToolCompletion::State
 
 void ToolCompletion::finish(const QJsonObject& result) const
 {
-    if (!d || d->finished.exchange(true))
+    if (!d || d->finished.exchange(true) || !d->lifetime)
         return;
-    Client* client = d->client.data();
-    if (!client)
-        return;
-    // Direct when already on the client's thread, queued from a worker.
     const QSharedPointer<State> state = d;
-    QMetaObject::invokeMethod(client, [state, result]() {
-        if (state->client)
-            state->deliver(result);
-    });
+    onClientThread(d->lifetime, [state, result](Client*) { state->deliver(result); });
 }
 
 void ToolCompletion::progress(const QString& statusText) const
 {
-    if (!d || d->finished.load())
+    if (!d || d->finished.load() || !d->lifetime)
         return;
-    Client* client = d->client.data();
-    if (!client)
-        return;
-    const QSharedPointer<State> state = d;
-    QMetaObject::invokeMethod(client, [state, statusText]() {
-        if (state->client)
-            emit state->client->toolProgress(state->toolName, statusText);
+    const QString toolName = d->toolName;
+    onClientThread(d->lifetime, [toolName, statusText](Client* client) {
+        emit client->toolProgress(toolName, statusText);
     });
 }
 
@@ -162,7 +191,9 @@ Client::Client(Provider provider, const QString& url, const QString& apiKey, QOb
     : QObject(parent)
     , m_protocol(nullptr)
     , m_usageHistory(new UsageHistory(this))
+    , m_lifetime(QSharedPointer<ClientLifetime>::create())
 {
+    m_lifetime->client = this;
     m_currentModel = defaultModel(provider);
     createProtocol(provider, url, apiKey);
     m_protocol->setModel(m_currentModel);
@@ -170,7 +201,29 @@ Client::Client(Provider provider, const QString& url, const QString& apiKey, QOb
     fetchAvailableModels();
 }
 
-Client::~Client() = default;
+Client::~Client()
+{
+    // From here on no completion reaches this object, from whatever thread.
+    {
+        QMutexLocker lock(&m_lifetime->mutex);
+        m_lifetime->client = nullptr;
+    }
+    m_lifetime->shuttingDown.store(true);
+    if (!m_toolPool)
+        return;
+    // Background handlers see isCancelled(); those that do not end in time
+    // are left behind (setBackgroundToolShutdownTimeout). Not waited for with
+    // the event loop running: a destructor - of an Agent too, whose own part
+    // is gone already - is no place to deliver events.
+    if (!m_toolPool->waitForDone(m_backgroundShutdownTimeoutMs)) {
+        qWarning() << "QtLLM: background tool handlers still running after"
+                   << m_backgroundShutdownTimeoutMs << "ms - left behind";
+        // ponytail: leaked on purpose - QThreadPool's destructor waits without
+        // a limit. The handlers keep their own copies; their results go nowhere.
+        m_toolPool->setParent(nullptr);
+        m_toolPool = nullptr;
+    }
+}
 
 QString Client::defaultModel(Provider provider)
 {
@@ -257,11 +310,7 @@ void Client::connectProtocol()
 {
     // Keep cost estimates current without the app having to ask. Cheap: the
     // disk cache is reused and the network is only hit once a week.
-    static bool pricingFetchStarted = false;
-    if (!pricingFetchStarted) {
-        pricingFetchStarted = true;
-        PricingRegistry::instance().fetchOnlinePricing();
-    }
+    PricingRegistry::instance().autoFetchOnce();
 
     // responseReady goes through a slot so we can update m_history first
     connect(m_protocol, &ProtocolBase::responseReady,   this, &Client::onProtocolResponseReady);
@@ -643,11 +692,36 @@ void Client::shareToolsWith(Client* other, const QStringList& except) const
 
 void Client::registerBackgroundTool(const Tool& tool, ToolHandler handler)
 {
-    registerAsyncTool(tool, [handler](const QJsonObject& input, ToolCompletion done) {
-        QThreadPool::globalInstance()->start([handler, input, done]() {
+    registerBackgroundTool(tool, [handler](const QJsonObject& input, const std::function<bool()>&) {
+        return handler(input);
+    });
+}
+
+void Client::setBackgroundToolShutdownTimeout(int ms)
+{
+    m_backgroundShutdownTimeoutMs = ms;
+}
+
+void Client::registerBackgroundTool(const Tool& tool, CancellableToolHandler handler)
+{
+    if (!m_toolPool)
+        m_toolPool = new QThreadPool(this);
+    // Guarded: shareToolsWith() may hand the tool to a client that outlives this one.
+    // Both read on the thread of the client calling the tool, not on a worker.
+    const QPointer<QThreadPool> pool = m_toolPool;
+    const QSharedPointer<ClientLifetime> lifetime = m_lifetime;
+    registerAsyncTool(tool, [pool, lifetime, handler](const QJsonObject& input, ToolCompletion done) {
+        if (!pool || lifetime->shuttingDown.load()) {
+            done.finish(toolError(QStringLiteral("the tool is no longer available")));
+            return;
+        }
+        pool->start([handler, input, done, lifetime]() {
+            const std::function<bool()> isCancelled = [done, lifetime]() {
+                return lifetime->shuttingDown.load() || done.isFinished();
+            };
             QJsonObject result;
             try {
-                result = handler(input);
+                result = handler(input, isCancelled);
             } catch (const std::exception& e) {
                 result = toolError(QString("Internal error: %1").arg(e.what()));
             } catch (...) {
@@ -876,6 +950,16 @@ void Client::setToolConsentHandler(ToolConsentHandler handler)
     m_consentHandler = std::move(handler);
 }
 
+void Client::setToolResultFilter(ToolResultFilter filter)
+{
+    m_toolResultFilter = std::move(filter);
+}
+
+QJsonObject Client::filteredResult(const QString& toolName, const QJsonObject& result) const
+{
+    return m_toolResultFilter ? m_toolResultFilter(toolName, result) : result;
+}
+
 void Client::unregisterTool(const QString& toolName)
 {
 #if LOGGER_LIBRARY_AVAILABLE == 1
@@ -898,8 +982,9 @@ void Client::syncToolsToProtocol()
         if (!it.value().enabled) {
             // Not advertised, but still answerable: the model may call it from
             // a stale/cached tool list. "disabled" guides better than "unknown".
-            handlers.insert(it.key(), [](const QJsonObject&, ToolResultCallback done) {
-                done(toolError(QStringLiteral("tool is disabled")));
+            const QString name = it.key();
+            handlers.insert(name, [this, name](const QJsonObject&, ToolResultCallback done) {
+                done(filteredResult(name, toolError(QStringLiteral("tool is disabled"))));
             });
             continue;
         }
@@ -951,7 +1036,7 @@ void Client::addDeferredToolAccess(QList<QJsonObject>& schemas,
     schemas.append(openAiFormat ? find.toOpenAiApiObject() : find.toApiObject());
     schemas.append(openAiFormat ? call.toOpenAiApiObject() : call.toApiObject());
     handlers.insert(kFindTools, [this](const QJsonObject& input, ToolResultCallback done) {
-        done(findDeferredTools(input));
+        done(filteredResult(QLatin1String(kFindTools), findDeferredTools(input)));
     });
     handlers.insert(kCallTool, [this](const QJsonObject& input, ToolResultCallback done) {
         callDeferredTool(input, std::move(done));
@@ -1011,11 +1096,11 @@ void Client::callDeferredTool(const QJsonObject& input, ToolResultCallback done)
     const QString name = input.value("name").toString();
     const auto it = m_tools.constFind(name);
     if (it == m_tools.cend()) {
-        done(toolError(QStringLiteral("no tool '%1'; search with find_tools").arg(name)));
+        done(filteredResult(QLatin1String(kCallTool), toolError(QStringLiteral("no tool '%1'; search with find_tools").arg(name))));
         return;
     }
     if (!it.value().enabled) {
-        done(toolError(QStringLiteral("tool is disabled")));
+        done(filteredResult(name, toolError(QStringLiteral("tool is disabled"))));
         return;
     }
 
@@ -1033,11 +1118,11 @@ void Client::callTool(const QString& toolName, const QJsonObject& arguments,
 {
     const auto it = m_tools.constFind(toolName);
     if (it == m_tools.cend()) {
-        done(toolError(QStringLiteral("no tool '%1'").arg(toolName)));
+        done(filteredResult(toolName, toolError(QStringLiteral("no tool '%1'").arg(toolName))));
         return;
     }
     if (!it.value().enabled) {
-        done(toolError(QStringLiteral("tool is disabled")));
+        done(filteredResult(toolName, toolError(QStringLiteral("tool is disabled"))));
         return;
     }
 
@@ -1048,7 +1133,7 @@ void Client::callTool(const QString& toolName, const QJsonObject& arguments,
     QJsonObject error;
     if (!Tool::prepareInput(it.value().validationSchema, args, &error)) {
         error["parameters"] = it.value().validationSchema;
-        done(error);
+        done(filteredResult(toolName, error));
         return;
     }
 
@@ -1079,7 +1164,11 @@ ToolCallHandler Client::wrapHandler(const QString& toolName, const RegisteredToo
     const bool askConsent = options.askConsent;
 
     return [this, toolName, inner, asyncInner, timeoutMs, parameterSchema, toolLimit, countInTurn, askConsent]
-           (const QJsonObject& input, ToolResultCallback done) {
+           (const QJsonObject& input, ToolResultCallback reply) {
+        // Every way out: the application's filter first, then the size cap.
+        const ToolResultCallback done = [this, toolName, toolLimit, reply](const QJsonObject& result) {
+            reply(capResult(toolName, toolLimit, filteredResult(toolName, result)));
+        };
         // The summary request carries the tool list (so the cached prefix is
         // reused), but a summary must not have side effects on the application.
         if (m_compacting) {
@@ -1115,7 +1204,7 @@ ToolCallHandler Client::wrapHandler(const QString& toolName, const RegisteredToo
 #if LOGGER_LIBRARY_AVAILABLE == 1
             m_logger.logInfo("Tool declined by consent handler: " + toolName.toStdString());
 #endif
-            done(toolError(QStringLiteral("user declined")));
+            done(toolError(QStringLiteral("user declined"), {{QStringLiteral("reason"), QStringLiteral("consent_denied")}}));
             return;
         }
 
@@ -1123,7 +1212,7 @@ ToolCallHandler Client::wrapHandler(const QString& toolName, const RegisteredToo
             ++m_toolCallsThisTurn;
 
         if (!asyncInner) {
-            done(capResult(toolName, toolLimit, inner(args)));
+            done(inner(args));
             return;
         }
 
@@ -1131,11 +1220,9 @@ ToolCallHandler Client::wrapHandler(const QString& toolName, const RegisteredToo
         // completion - or the timeout reports for it.
         ToolCompletion completion;
         completion.d = QSharedPointer<ToolCompletion::State>::create();
-        completion.d->client = this;
+        completion.d->lifetime = m_lifetime;
         completion.d->toolName = toolName;
-        completion.d->deliver = [this, toolName, toolLimit, done](const QJsonObject& result) {
-            done(capResult(toolName, toolLimit, result));
-        };
+        completion.d->deliver = done;
         QTimer::singleShot(timeoutMs, this, [completion, timeoutMs]() {
             completion.finish(toolError(QStringLiteral(
                 "The tool did not answer within %1 seconds.").arg(timeoutMs / 1000)));

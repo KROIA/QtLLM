@@ -411,7 +411,7 @@ QJsonObject GuideOverlay::overlayItemToJson(const OverlayItem& item)
         json["fill"] = colorName(item.fill);
     if (item.anchor.widget)
         json["anchor"] = item.anchor.widget->objectName();
-    if (item.anchor.widget && !item.anchor.toJson().isEmpty())
+    if (item.anchor.widget && !item.anchor.provider && !item.anchor.toJson().isEmpty())
         json["item"] = item.anchor.toJson();
     if (!item.rect.isNull())
     {

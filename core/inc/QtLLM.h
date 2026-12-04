@@ -14,12 +14,14 @@
 
 /// USER_SECTION_START 2
 
+#include "DataDirectory.h"
 #include "UsageStats.h"
 #include "Pricing.h"
 #include "Tool.h"
 #include "ToolResult.h"
 #include "Client.h"
 #include "OAuth2Session.h"
+#include "CredentialStore.h"
 #include "Agent.h"
 #include "AgentRegistry.h"
 #include "OllamaManager.h"

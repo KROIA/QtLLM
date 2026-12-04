@@ -241,6 +241,201 @@
     </message>
 </context>
 <context>
+    <name>QtLLM::ChatDockWidget</name>
+    <message>
+        <source>Assistant</source>
+        <translation>Assistent</translation>
+    </message>
+    <message>
+        <source>You</source>
+        <translation>Sie</translation>
+    </message>
+    <message>
+        <source>Request cancelled.</source>
+        <translation>Anfrage abgebrochen.</translation>
+    </message>
+    <message>
+        <source>Please wait — a response is still being processed.</source>
+        <translation>Bitte warten — eine Antwort wird noch verarbeitet.</translation>
+    </message>
+    <message>
+        <source>LLM Assistant</source>
+        <translation>LLM-Assistent</translation>
+    </message>
+    <message>
+        <source>Thinking...</source>
+        <translation>Denkt nach...</translation>
+    </message>
+    <message>
+        <source>Compact conversation
+
+Replaces the conversation so far with a summary of it, which frees most of the context window while the assistant still knows what you were doing.
+
+Use this when:
+- the context bar is filling up and you want to keep working on the same task
+- replies are getting slow or expensive in a long conversation
+
+Details of earlier messages are lost; the gist is kept.</source>
+        <translation>Konversation verdichten
+
+Ersetzt die bisherige Konversation durch eine Zusammenfassung. Das gibt den Großteil des Kontextfensters frei, und der Assistent weiß trotzdem noch, woran Sie gearbeitet haben.
+
+Verwenden Sie das, wenn:
+- die Kontextanzeige sich füllt und Sie an derselben Aufgabe weiterarbeiten möchten
+- Antworten in einer langen Konversation langsam oder teuer werden
+
+Einzelheiten früherer Nachrichten gehen verloren; das Wesentliche bleibt erhalten.</translation>
+    </message>
+    <message>
+        <source>Regenerate
+
+Removes the last answer and asks the same question again.</source>
+        <translation>Neu generieren
+
+Entfernt die letzte Antwort und stellt dieselbe Frage erneut.</translation>
+    </message>
+    <message>
+        <source>Edit last message
+
+Puts your last message back into the input field. Sending it replaces the message and its answer.
+Click again or press Esc to keep them as they are.</source>
+        <translation>Letzte Nachricht bearbeiten
+
+Holt Ihre letzte Nachricht zurück ins Eingabefeld. Beim Senden ersetzt sie die Nachricht und ihre Antwort.
+Erneut klicken oder Esc drücken, um beide unverändert zu lassen.</translation>
+    </message>
+    <message>
+        <source>Clear context
+
+Wipes the conversation history sent to the model on every request - the model &quot;forgets&quot; everything said so far (system prompt and tools stay).
+
+Use this when:
+- the context bar is filling up and responses are getting slow/expensive
+- the conversation has drifted off-topic and old messages are just noise
+- you&apos;re starting a genuinely new task and don&apos;t need the old thread
+
+Don&apos;t use this if you still need the model to recall earlier details in this chat.</source>
+        <translation>Kontext leeren
+
+Löscht den Verlauf, der bei jeder Anfrage an das Modell geht - das Modell „vergisst“ alles bisher Gesagte (Systemprompt und Werkzeuge bleiben).
+
+Verwenden Sie das, wenn:
+- die Kontextanzeige sich füllt und Antworten langsam/teuer werden
+- die Konversation vom Thema abgekommen ist und alte Nachrichten nur stören
+- Sie wirklich eine neue Aufgabe beginnen und den alten Verlauf nicht brauchen
+
+Nicht verwenden, wenn sich das Modell noch an frühere Details dieses Chats erinnern soll.</translation>
+    </message>
+    <message>
+        <source>Type a message... (Enter = Send, Shift+Enter = New line)</source>
+        <translation>Nachricht eingeben... (Enter = Senden, Umschalt+Enter = Neue Zeile)</translation>
+    </message>
+    <message>
+        <source>Send</source>
+        <translation>Senden</translation>
+    </message>
+    <message>
+        <source>Save conversation as JSON</source>
+        <translation>Konversation als JSON speichern</translation>
+    </message>
+    <message>
+        <source>Attach pictures (or paste / drop them into the message field)</source>
+        <translation>Bilder anhängen (oder in das Nachrichtenfeld einfügen / ziehen)</translation>
+    </message>
+    <message>
+        <source>Continue a saved conversation</source>
+        <translation>Gespeicherte Konversation fortsetzen</translation>
+    </message>
+    <message>
+        <source>Settings</source>
+        <translation>Einstellungen</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Abbrechen</translation>
+    </message>
+    <message>
+        <source>Compacting conversation...</source>
+        <translation>Konversation wird verdichtet...</translation>
+    </message>
+    <message>
+        <source>Context compacted · %1 → %2 tokens</source>
+        <translation>Kontext verdichtet · %1 → %2 Tokens</translation>
+    </message>
+    <message>
+        <source>Compaction failed: %1</source>
+        <translation>Verdichten fehlgeschlagen: %1</translation>
+    </message>
+    <message>
+        <source>tool: %1</source>
+        <translation>Werkzeug: %1</translation>
+    </message>
+    <message>
+        <source>running...</source>
+        <translation>läuft...</translation>
+    </message>
+    <message>
+        <source>Result</source>
+        <translation>Ergebnis</translation>
+    </message>
+    <message>
+        <source>Save conversation</source>
+        <translation>Konversation speichern</translation>
+    </message>
+    <message>
+        <source>Saving failed.</source>
+        <translation>Speichern fehlgeschlagen.</translation>
+    </message>
+    <message>
+        <source>Conversation saved: %1</source>
+        <translation>Konversation gespeichert: %1</translation>
+    </message>
+    <message>
+        <source>[%1 picture(s) attached]</source>
+        <translation>[%1 Bild(er) angehängt]</translation>
+    </message>
+    <message>
+        <source>The current provider cannot take pictures.</source>
+        <translation>Der aktuelle Anbieter kann keine Bilder verarbeiten.</translation>
+    </message>
+    <message>
+        <source>Attach pictures</source>
+        <translation>Bilder anhängen</translation>
+    </message>
+    <message>
+        <source>Pictures</source>
+        <translation>Bilder</translation>
+    </message>
+    <message>
+        <source>Remove the attached pictures</source>
+        <translation>Angehängte Bilder entfernen</translation>
+    </message>
+    <message>
+        <source>There is no message to take back.</source>
+        <translation>Es gibt keine Nachricht, die zurückgenommen werden kann.</translation>
+    </message>
+    <message>
+        <source>Conversation loaded</source>
+        <translation>Konversation geladen</translation>
+    </message>
+    <message>
+        <source>Could not open %1</source>
+        <translation>%1 konnte nicht geöffnet werden</translation>
+    </message>
+    <message>
+        <source>This conversation cannot be continued here - it was saved with the provider &quot;%1&quot;.</source>
+        <translation>Diese Konversation kann hier nicht fortgesetzt werden - sie wurde mit dem Anbieter „%1“ gespeichert.</translation>
+    </message>
+    <message>
+        <source>Nothing to compact right now.</source>
+        <translation>Gerade gibt es nichts zu verdichten.</translation>
+    </message>
+    <message>
+        <source>Context cleared</source>
+        <translation>Kontext geleert</translation>
+    </message>
+</context>
+<context>
     <name>QtLLM::InterviewWidget</name>
     <message>
         <source>Skip</source>
@@ -292,6 +487,238 @@
     <message>
         <source>The model &quot;%1&quot; is not available in this application.</source>
         <translation>Das Modell „%1“ ist in dieser Anwendung nicht verfügbar.</translation>
+    </message>
+    <message>
+        <source>Claude (Anthropic API key)</source>
+        <translation>Claude (Anthropic-API-Schlüssel)</translation>
+    </message>
+    <message>
+        <source>Ollama (local models)</source>
+        <translation>Ollama (lokale Modelle)</translation>
+    </message>
+    <message>
+        <source>Microsoft Foundry (Claude)</source>
+        <translation>Microsoft Foundry (Claude)</translation>
+    </message>
+    <message>
+        <source>Claude subscription (Claude Code login)</source>
+        <translation>Claude-Abonnement (Claude-Code-Anmeldung)</translation>
+    </message>
+    <message>
+        <source>OpenAI-compatible server (LM Studio, llama.cpp, vLLM, ...)</source>
+        <translation>OpenAI-kompatibler Server (LM Studio, llama.cpp, vLLM, ...)</translation>
+    </message>
+    <message>
+        <source>LLM Settings</source>
+        <translation>LLM-Einstellungen</translation>
+    </message>
+    <message>
+        <source>Provider:</source>
+        <translation>Anbieter:</translation>
+    </message>
+    <message>
+        <source>API Key:</source>
+        <translation>API-Schlüssel:</translation>
+    </message>
+    <message>
+        <source>Set by the environment variable %1.</source>
+        <translation>Durch die Umgebungsvariable %1 gesetzt.</translation>
+    </message>
+    <message>
+        <source>Endpoint URL:</source>
+        <translation>Endpunkt-URL:</translation>
+    </message>
+    <message>
+        <source>Foundry API Key:</source>
+        <translation>Foundry-API-Schlüssel:</translation>
+    </message>
+    <message>
+        <source>Foundry Endpoint:</source>
+        <translation>Foundry-Endpunkt:</translation>
+    </message>
+    <message>
+        <source>Server URL:</source>
+        <translation>Server-URL:</translation>
+    </message>
+    <message>
+        <source>Base URL of the server&apos;s OpenAI-compatible API, e.g. http://localhost:1234/v1 (LM Studio) or http://localhost:11434/v1 (Ollama)</source>
+        <translation>Basis-URL der OpenAI-kompatiblen API des Servers, z. B. http://localhost:1234/v1 (LM Studio) oder http://localhost:11434/v1 (Ollama)</translation>
+    </message>
+    <message>
+        <source>API Key (optional):</source>
+        <translation>API-Schlüssel (optional):</translation>
+    </message>
+    <message>
+        <source>Login:</source>
+        <translation>Anmeldung:</translation>
+    </message>
+    <message>
+        <source>Load models</source>
+        <translation>Modelle laden</translation>
+    </message>
+    <message>
+        <source>Model:</source>
+        <translation>Modell:</translation>
+    </message>
+    <message>
+        <source>Model default</source>
+        <translation>Standard des Modells</translation>
+    </message>
+    <message>
+        <source>Low - fastest, cheapest</source>
+        <translation>Niedrig - am schnellsten, am günstigsten</translation>
+    </message>
+    <message>
+        <source>Medium</source>
+        <translation>Mittel</translation>
+    </message>
+    <message>
+        <source>High</source>
+        <translation>Hoch</translation>
+    </message>
+    <message>
+        <source>Extra high</source>
+        <translation>Sehr hoch</translation>
+    </message>
+    <message>
+        <source>Maximum</source>
+        <translation>Maximal</translation>
+    </message>
+    <message>
+        <source>How much the model thinks before answering. Lower is faster and cheaper; raise it for hard multi-step tasks.</source>
+        <translation>Wie viel das Modell vor der Antwort nachdenkt. Niedriger ist schneller und günstiger; erhöhen Sie den Wert für schwierige Aufgaben mit mehreren Schritten.</translation>
+    </message>
+    <message>
+        <source>Effort:</source>
+        <translation>Denkaufwand:</translation>
+    </message>
+    <message>
+        <source>Ollama URL:</source>
+        <translation>Ollama-URL:</translation>
+    </message>
+    <message>
+        <source>System Prompt:</source>
+        <translation>Systemprompt:</translation>
+    </message>
+    <message>
+        <source>Font Size:</source>
+        <translation>Schriftgröße:</translation>
+    </message>
+    <message>
+        <source>Show tool calls in the chat</source>
+        <translation>Werkzeugaufrufe im Chat anzeigen</translation>
+    </message>
+    <message>
+        <source>Debug: shows every tool call as a collapsible card in the chat (name, description, parameters, result).</source>
+        <translation>Debug: zeigt jeden Werkzeugaufruf als aufklappbare Karte im Chat (Name, Beschreibung, Parameter, Ergebnis).</translation>
+    </message>
+    <message>
+        <source>Debug:</source>
+        <translation>Debug:</translation>
+    </message>
+    <message>
+        <source>Settings</source>
+        <translation>Einstellungen</translation>
+    </message>
+    <message>
+        <source>Tools</source>
+        <translation>Werkzeuge</translation>
+    </message>
+    <message>
+        <source>Scripts</source>
+        <translation>Skripte</translation>
+    </message>
+    <message>
+        <source>Statistics</source>
+        <translation>Statistik</translation>
+    </message>
+    <message>
+        <source>Context</source>
+        <translation>Kontext</translation>
+    </message>
+    <message>
+        <source>Agents</source>
+        <translation>Agenten</translation>
+    </message>
+    <message>
+        <source>Context management</source>
+        <translation>Kontextverwaltung</translation>
+    </message>
+    <message>
+        <source>Use the model&apos;s full context window</source>
+        <translation>Das volle Kontextfenster des Modells nutzen</translation>
+    </message>
+    <message>
+        <source> tokens</source>
+        <translation> Tokens</translation>
+    </message>
+    <message>
+        <source>The context to work with. A model with a 1,000,000 token window can be held at 300,000: turns get cheaper and the usage bar fills up against this figure.</source>
+        <translation>Der Kontext, mit dem gearbeitet wird. Ein Modell mit einem Fenster von 1.000.000 Tokens lässt sich auf 300.000 begrenzen: Durchläufe werden günstiger, und die Auslastungsanzeige füllt sich bis zu diesem Wert.</translation>
+    </message>
+    <message>
+        <source>Context limit:</source>
+        <translation>Kontextgrenze:</translation>
+    </message>
+    <message>
+        <source>Compact the conversation automatically at the limit</source>
+        <translation>Konversation an der Grenze automatisch verdichten</translation>
+    </message>
+    <message>
+        <source>Starts when the conversation reaches 90 % of the limit, so the next turn still fits.</source>
+        <translation>Beginnt, wenn die Konversation 90 % der Grenze erreicht, damit der nächste Durchlauf noch hineinpasst.</translation>
+    </message>
+    <message>
+        <source>Summarize the conversation (recommended)</source>
+        <translation>Konversation zusammenfassen (empfohlen)</translation>
+    </message>
+    <message>
+        <source>Drop the oldest messages (no request, nothing remembered)</source>
+        <translation>Älteste Nachrichten verwerfen (keine Anfrage, nichts bleibt erhalten)</translation>
+    </message>
+    <message>
+        <source>Strategy:</source>
+        <translation>Strategie:</translation>
+    </message>
+    <message>
+        <source>Compact now</source>
+        <translation>Jetzt verdichten</translation>
+    </message>
+    <message>
+        <source>&lt;span style=&apos;color:#c0392b;&apos;&gt;Claude Code is not installed.&lt;/span&gt; Install it from &lt;a href=&apos;https://claude.com/claude-code&apos;&gt;claude.com/claude-code&lt;/a&gt;, run &lt;code&gt;claude&lt;/code&gt; in a terminal and log in with your claude.ai account.</source>
+        <translation>&lt;span style=&apos;color:#c0392b;&apos;&gt;Claude Code ist nicht installiert.&lt;/span&gt; Installieren Sie es von &lt;a href=&apos;https://claude.com/claude-code&apos;&gt;claude.com/claude-code&lt;/a&gt;, führen Sie &lt;code&gt;claude&lt;/code&gt; in einem Terminal aus und melden Sie sich mit Ihrem claude.ai-Konto an.</translation>
+    </message>
+    <message>
+        <source>Checking Claude Code login...</source>
+        <translation>Claude-Code-Anmeldung wird geprüft...</translation>
+    </message>
+    <message>
+        <source>&lt;span style=&apos;color:#c0392b;&apos;&gt;Not logged in.&lt;/span&gt; Run &lt;code&gt;claude&lt;/code&gt; in a terminal and use &lt;code&gt;/login&lt;/code&gt; with your claude.ai account.</source>
+        <translation>&lt;span style=&apos;color:#c0392b;&apos;&gt;Nicht angemeldet.&lt;/span&gt; Führen Sie &lt;code&gt;claude&lt;/code&gt; in einem Terminal aus und verwenden Sie &lt;code&gt;/login&lt;/code&gt; mit Ihrem claude.ai-Konto.</translation>
+    </message>
+    <message>
+        <source>&lt;span style=&apos;color:#b9770e;&apos;&gt;Claude Code is logged in via %1, not a claude.ai subscription&lt;/span&gt; - requests are billed to that account.</source>
+        <translation>&lt;span style=&apos;color:#b9770e;&apos;&gt;Claude Code ist über %1 angemeldet, nicht über ein claude.ai-Abonnement&lt;/span&gt; - Anfragen werden über dieses Konto abgerechnet.</translation>
+    </message>
+    <message>
+        <source>&lt;span style=&apos;color:#1e8449;&apos;&gt;Logged in&lt;/span&gt; as %1 (%2 plan). Requests use your subscription&apos;s limits; no API key is needed.</source>
+        <translation>&lt;span style=&apos;color:#1e8449;&apos;&gt;Angemeldet&lt;/span&gt; als %1 (Tarif %2). Anfragen nutzen die Limits Ihres Abonnements; ein API-Schlüssel ist nicht nötig.</translation>
+    </message>
+    <message>
+        <source>No client bound - call SettingsDialog::setClient() to show live context usage here.</source>
+        <translation>Kein Client verbunden - SettingsDialog::setClient() aufrufen, um die aktuelle Kontextnutzung hier anzuzeigen.</translation>
+    </message>
+    <message>
+        <source>&lt;b&gt;System prompt:&lt;/b&gt; ~%1 tokens&lt;br&gt;&lt;b&gt;Tools:&lt;/b&gt; ~%2 tokens&lt;br&gt;&lt;b&gt;Messages:&lt;/b&gt; ~%3 tokens&lt;br&gt;&lt;b&gt;Total used:&lt;/b&gt; %4%5 / %6 tokens (%7%)&lt;br&gt;&lt;br&gt;&lt;span style=&apos;color:#888;&apos;&gt;Per-segment split above is a character-count (chars / 4) estimate - no tokenizer API breaks a count down by section. %8&lt;/span&gt;</source>
+        <translation>&lt;b&gt;Systemprompt:&lt;/b&gt; ~%1 Tokens&lt;br&gt;&lt;b&gt;Werkzeuge:&lt;/b&gt; ~%2 Tokens&lt;br&gt;&lt;b&gt;Nachrichten:&lt;/b&gt; ~%3 Tokens&lt;br&gt;&lt;b&gt;Belegt gesamt:&lt;/b&gt; %4%5 / %6 Tokens (%7%)&lt;br&gt;&lt;br&gt;&lt;span style=&apos;color:#888;&apos;&gt;Die Aufteilung oben ist eine Schätzung nach Zeichenanzahl (Zeichen / 4) - keine Tokenizer-API schlüsselt eine Zählung nach Abschnitten auf. %8&lt;/span&gt;</translation>
+    </message>
+    <message>
+        <source>Total is confirmed by the provider&apos;s own tokenizer API.</source>
+        <translation>Die Gesamtzahl ist von der Tokenizer-API des Anbieters bestätigt.</translation>
+    </message>
+    <message>
+        <source>Total is still an estimate too - waiting on the provider&apos;s tokenizer API.</source>
+        <translation>Auch die Gesamtzahl ist noch eine Schätzung - die Tokenizer-API des Anbieters steht noch aus.</translation>
     </message>
 </context>
 <context>

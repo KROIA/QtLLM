@@ -33,6 +33,8 @@ int main(int argc, char* argv[])
 	// the tests find widgets by their English texts, so the run is pinned to
 	// English whatever the machine's language.
 	QtLLM::loadTranslations(QLocale(QLocale::English));
+	// Unit tests stay offline: no Client may fetch the LiteLLM pricing JSON.
+	QtLLM::PricingRegistry::instance().setAutoFetch(false);
 
 	QtLLM::LibraryInfo::printInfo();
 

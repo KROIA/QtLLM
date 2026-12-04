@@ -1,6 +1,8 @@
 #pragma once
 #include "QtLLM_base.h"
 #include <QJsonObject>
+#include <QList>
+#include <QMetaObject>
 #include <QObject>
 #include <QPersistentModelIndex>
 #include <QPointer>
@@ -8,6 +10,12 @@
 #include <QSet>
 #include <QString>
 #include <QWidget>
+
+#include <functional>
+#include <optional>
+
+class QAbstractItemView;
+class QModelIndex;
 
 namespace QtLLM
 {
@@ -44,6 +52,9 @@ struct QT_LLM_API UiAnchorPlace
 // on a scroll area's content widget scrolls with the content. A whole widget's
 // clip is what its parents leave, so a frame drawn around it is not cut by the
 // widget itself. A QWidget* converts implicitly: anchor = button.
+//
+// Without scripting, content of a view can be followed with fromIndex() (a
+// model item) or fromProvider() (any rect the application computes).
 struct QT_LLM_API UiAnchor
 {
     enum class Follow { Position, Item };
@@ -54,8 +65,21 @@ struct QT_LLM_API UiAnchor
     // Item: an item view's ref stays on the item first found there, through sorting and filtering.
     Follow follow = Follow::Position;
 
+    // Replaces ref when set: the anchor in widget's coordinates, asked on every
+    // place(); std::nullopt while there is nothing to point at (hidden, kept).
+    std::function<std::optional<QRect>()> provider;
+
     UiAnchor() = default;
     UiAnchor(QWidget* widget, const QJsonObject& ref = QJsonObject());
+
+    // A rect the application computes, in viewport's coordinates. Watched for
+    // scrolling of every scroll area around viewport; call place() again
+    // (BubbleManager::updateAnchors) when it changes for other reasons.
+    static UiAnchor fromProvider(QWidget* viewport, std::function<std::optional<QRect>()> rect);
+    // A model item of view: follows it through scrolling, expanding, inserts
+    // and sorting; Gone once the item is removed, the model reset or view
+    // given another model.
+    static UiAnchor fromIndex(QAbstractItemView* view, const QModelIndex& index);
 
     bool isNull() const { return widget.isNull(); }
 
@@ -68,7 +92,7 @@ struct QT_LLM_API UiAnchor
 
     UiAnchorPlace place(const QWidget* root) const;
 
-    // Follow::Item: the item, pinned by the first place().
+    // Follow::Item: the item, pinned by the first place() (by fromIndex() at once).
     mutable QPersistentModelIndex pinned;
     mutable bool isPinned = false;
 };
@@ -96,7 +120,14 @@ protected:
 private:
     QPointer<QWidget> m_root;
     QObject* m_impl = nullptr;          // ScriptHost::AnchorWatcher with scripting
-    QSet<QWidget*> m_watched;           // without scripting
+    QSet<QWidget*> m_watched;           // without scripting, and for provider anchors
+    QList<QMetaObject::Connection> m_connections;
+    QSet<const QObject*> m_sources;     // scroll bars, trees and models already connected
+
+    void watchWidgets(QWidget* widget);
+    void watchContent(const UiAnchor& anchor);
+    bool firstSource(const QObject* source);
+    void changedLater();
 };
 
 } // namespace QtLLM

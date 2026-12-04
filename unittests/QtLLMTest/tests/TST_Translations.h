@@ -5,6 +5,10 @@
 #include <QDialogButtonBox>
 #include <QLayout>
 #include <QPushButton>
+#include <QComboBox>
+#include <QLabel>
+#include <QTabWidget>
+#include <QTextEdit>
 
 
 // The library's built-in translations: loadTranslations() switches every text
@@ -20,6 +24,8 @@ public:
         ADD_TEST(TST_Translations::testGermanIsBuiltIn);
         ADD_TEST(TST_Translations::testUnknownLocaleFallsBackToEnglish);
         ADD_TEST(TST_Translations::testSettingsButtonsOrderAndLanguage);
+        ADD_TEST(TST_Translations::testSettingsTextsAreTranslated);
+        ADD_TEST(TST_Translations::testChatDockTextsAreTranslated);
     }
 
 private:
@@ -69,6 +75,59 @@ private:
             TEST_COMPARE(buttonTexts(dlg), (QStringList{"Anwenden", "Anwenden und schließen", "Abbrechen"}));
         }
         QtLLM::loadTranslations(QLocale(QLocale::English));
+    }
+
+    static bool hasLabel(QWidget* parent, const QString& text)
+    {
+        for (QLabel* label : parent->findChildren<QLabel*>())
+            if (label->text() == text)
+                return true;
+        return false;
+    }
+
+    // Field labels, provider names, tabs and the model button follow the language.
+    TEST_FUNCTION(testSettingsTextsAreTranslated)
+    {
+        TEST_START;
+        QtLLM::loadTranslations(QLocale(QLocale::German));
+        {
+            QtLLM::SettingsDialog dlg;
+            TEST_COMPARE(dlg.windowTitle(), QString("LLM-Einstellungen"));
+            TEST_COMPARE(dlg.findChild<QComboBox*>("qtllm_providerCombo")->itemText(0),
+                         QString("Claude (Anthropic-API-Schlüssel)"));
+            TEST_ASSERT(hasLabel(&dlg, "API-Schlüssel:"));
+            TEST_ASSERT(hasLabel(&dlg, "Server-URL:"));
+            TEST_ASSERT(hasLabel(&dlg, "Schriftgröße:"));
+            TEST_COMPARE(dlg.findChild<QPushButton*>("qtllm_detectModelsButton")->text(), QString("Modelle laden"));
+            TEST_COMPARE(dlg.findChild<QTabWidget*>("qtllm_settingsTabs")->tabText(0), QString("Einstellungen"));
+        }
+        QtLLM::loadTranslations(QLocale(QLocale::English));
+        {
+            // Provider names are translated when shown, so English comes back.
+            QtLLM::SettingsDialog dlg;
+            TEST_COMPARE(dlg.findChild<QComboBox*>("qtllm_providerCombo")->itemText(0),
+                         QString("Claude (Anthropic API key)"));
+            TEST_ASSERT(hasLabel(&dlg, "API Key:"));
+        }
+    }
+
+    TEST_FUNCTION(testChatDockTextsAreTranslated)
+    {
+        TEST_START;
+        QtLLM::loadTranslations(QLocale(QLocale::German));
+        {
+            QtLLM::ChatDockWidget dock;
+            TEST_COMPARE(dock.findChild<QPushButton*>("qtllm_sendButton")->text(), QString("Senden"));
+            TEST_ASSERT(dock.findChild<QTextEdit*>("qtllm_chatInput")->placeholderText().startsWith("Nachricht eingeben"));
+            dock.findChild<QPushButton*>("qtllm_clearButton")->click();   // no client: only the marker
+            TEST_ASSERT(hasLabel(&dock, "Kontext geleert"));
+        }
+        QtLLM::loadTranslations(QLocale(QLocale::English));
+        {
+            QtLLM::ChatDockWidget dock;
+            dock.findChild<QPushButton*>("qtllm_clearButton")->click();
+            TEST_ASSERT(hasLabel(&dock, "Context cleared"));
+        }
     }
 };
 

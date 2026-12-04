@@ -65,7 +65,20 @@ public:
     QJsonArray conversationMessages() const override;
 
     // Full path of the `claude` executable, empty when it is not installed.
+    // Looked up in this order: setExecutablePath(), the environment variable
+    // QTLLM_CLAUDE_EXECUTABLE, PATH, ~/.local/bin. An explicit path may omit
+    // the extension on Windows; one that names no executable yields an empty
+    // result instead of falling back to the search.
     static QString findExecutable();
+
+    // Process-wide override for the `claude` executable (e.g. a bundled or
+    // non-standard install). Empty = look it up. GUI thread only.
+    static void    setExecutablePath(const QString& path);
+    static QString executablePath();
+
+    // Directory the CLI runs in: dataDirectory() + "/claude-code". Created
+    // by the call.
+    static QString workingDirectory();
 
     // Asynchronously asks the CLI who is logged in. The callback receives the
     // parsed `claude auth status` object ("loggedIn", "email",

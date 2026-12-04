@@ -270,9 +270,17 @@ void Scripting::syncExposedTools()
                 toolTakeImages(result);     // a script cannot look at pictures
                 if (result.value("status").toString() == QLatin1String("error")) {
                     const QString message = result.value("message").toString();
-                    if (self && message == QLatin1String("user declined"))
+                    // The structured reason is what apps set; the text is what Client sends.
+                    if (self && (result.value("reason").toString() == QLatin1String("consent_denied")
+                                 || message == QLatin1String("user declined")))
                         self->m_consentDeclined.insert(toolName);
-                    done.fail(message);
+                    // On the thrown Error: the script tells failures apart by e.reason / e.code.
+                    QJsonObject details;
+                    for (const char* key : {"reason", "code"}) {
+                        if (result.contains(QLatin1String(key)))
+                            details.insert(QLatin1String(key), result.value(QLatin1String(key)));
+                    }
+                    done.fail(message, details);
                     return;
                 }
                 done.finish(result);
@@ -702,7 +710,9 @@ void Scripting::syncTools()
                 if (!self)
                     return toolError(QStringLiteral("scripting is gone"));
                 const QString definition = self->apiDefinition(input.value("query").toString());
-                QJsonObject result{{"definition", definition}};
+                QJsonObject result{{"definition", definition},
+                                   {"note", "a variable of the script named log hides the built-in log(); "
+                                            "__log() always writes to the script log"}};
                 // Too many methods for one answer: the engine sent an index.
                 if (!definition.contains(QLatin1String("declare ")))
                     result["hint"] = "call script_api again with a query (a method name, a namespace, "

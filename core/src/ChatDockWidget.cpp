@@ -110,6 +110,10 @@ namespace QtLLM
     {
         qtllmInitResources();  // register :/icons/* (needed when linked statically)
         ensureTranslations();  // keeps the translations linked in a static build
+        m_assistantName = tr("Assistant");
+        m_userName = tr("You");
+        m_cancelledText = tr("Request cancelled.");
+        m_busyWarningText = tr("Please wait \xe2\x80\x94 a response is still being processed.");
 
         // Default the user bubble label to the OS username (the consumer can
         // override with setUserName(), e.g. an application-specific account name,
@@ -129,7 +133,7 @@ namespace QtLLM
 
     void ChatDockWidget::setupUI()
     {
-        setWindowTitle("LLM Assistant");
+        setWindowTitle(tr("LLM Assistant"));
         setMinimumWidth(300);
 
         m_centralWidget = new QWidget(this);
@@ -150,7 +154,7 @@ namespace QtLLM
         m_scrollArea->setWidget(messagesContainer);
         mainLayout->addWidget(m_scrollArea, 1);
 
-        m_loadingLabel = new QLabel("Thinking...", m_centralWidget);
+        m_loadingLabel = new QLabel(tr("Thinking..."), m_centralWidget);
         m_loadingLabel->setAlignment(Qt::AlignCenter);
         m_loadingLabel->setStyleSheet("color: #888; font-style: italic; padding: 4px;");
         m_loadingLabel->setWordWrap(true);
@@ -187,19 +191,19 @@ namespace QtLLM
         m_compactButton->setIcon(compactIcon(palette().color(QPalette::ButtonText)));
         m_compactButton->setFixedWidth(28);
         m_compactButton->setObjectName("qtllm_compactButton");
-        m_compactButton->setToolTip(
+        m_compactButton->setToolTip(tr(
             "Compact conversation\n\n"
             "Replaces the conversation so far with a summary of it, which frees most of "
             "the context window while the assistant still knows what you were doing.\n\n"
             "Use this when:\n"
             "- the context bar is filling up and you want to keep working on the same task\n"
             "- replies are getting slow or expensive in a long conversation\n\n"
-            "Details of earlier messages are lost; the gist is kept.");
+            "Details of earlier messages are lost; the gist is kept."));
         // Regenerate / edit: hidden until setRegenerateEnabled(true).
         m_regenerateButton = new QPushButton(QString::fromUtf8("\xe2\x86\xbb"), m_centralWidget);
         m_regenerateButton->setFixedWidth(28);
         m_regenerateButton->setObjectName("qtllm_regenerateButton");
-        m_regenerateButton->setToolTip("Regenerate\n\nRemoves the last answer and asks the same question again.");
+        m_regenerateButton->setToolTip(tr("Regenerate\n\nRemoves the last answer and asks the same question again."));
         m_regenerateButton->setVisible(false);
         contextRow->addWidget(m_regenerateButton);
         connect(m_regenerateButton, &QPushButton::clicked, this, &ChatDockWidget::onRegenerateClicked);
@@ -208,9 +212,9 @@ namespace QtLLM
         m_editLastButton->setFixedWidth(28);
         m_editLastButton->setObjectName("qtllm_editLastButton");
         m_editLastButton->setCheckable(true);
-        m_editLastButton->setToolTip("Edit last message\n\nPuts your last message back into the input field. "
-                                     "Sending it replaces the message and its answer.\n"
-                                     "Click again or press Esc to keep them as they are.");
+        m_editLastButton->setToolTip(tr("Edit last message\n\nPuts your last message back into the input field. "
+                                        "Sending it replaces the message and its answer.\n"
+                                        "Click again or press Esc to keep them as they are."));
         m_editLastButton->setVisible(false);
         contextRow->addWidget(m_editLastButton);
         connect(m_editLastButton, &QPushButton::clicked, this, &ChatDockWidget::onEditLastClicked);
@@ -220,7 +224,7 @@ namespace QtLLM
 
         m_clearButton = new QPushButton(QString::fromUtf8("\xf0\x9f\x97\x91"), m_centralWidget);
         m_clearButton->setFixedWidth(28);
-        m_clearButton->setToolTip(
+        m_clearButton->setToolTip(tr(
             "Clear context\n\n"
             "Wipes the conversation history sent to the model on every request - "
             "the model \"forgets\" everything said so far (system prompt and tools stay).\n\n"
@@ -228,13 +232,13 @@ namespace QtLLM
             "- the context bar is filling up and responses are getting slow/expensive\n"
             "- the conversation has drifted off-topic and old messages are just noise\n"
             "- you're starting a genuinely new task and don't need the old thread\n\n"
-            "Don't use this if you still need the model to recall earlier details in this chat.");
+            "Don't use this if you still need the model to recall earlier details in this chat."));
         contextRow->addWidget(m_clearButton);
 
         mainLayout->addLayout(contextRow);
 
         auto* inputField = new ChatInputTextEdit(m_centralWidget);
-        inputField->setPlaceholderText("Type a message... (Enter = Send, Shift+Enter = New line)");
+        inputField->setPlaceholderText(tr("Type a message... (Enter = Send, Shift+Enter = New line)"));
         inputField->setMaximumHeight(80);
         inputField->setAcceptRichText(false);
         inputField->onSubmit = [this]() { onSendClicked(); };
@@ -253,7 +257,7 @@ namespace QtLLM
         QHBoxLayout* buttonLayout = new QHBoxLayout();
         buttonLayout->setSpacing(4);
 
-        m_sendButton = new QPushButton("Send", m_centralWidget);
+        m_sendButton = new QPushButton(tr("Send"), m_centralWidget);
         buttonLayout->addWidget(m_sendButton);
 
         m_saveButton = new QPushButton(m_centralWidget);
@@ -267,12 +271,12 @@ namespace QtLLM
             m_saveButton->setIcon(saveIcon);
         }
         m_saveButton->setFixedWidth(32);
-        m_saveButton->setToolTip(QString::fromUtf16(u"Konversation als JSON speichern"));
+        m_saveButton->setToolTip(tr("Save conversation as JSON"));
 
         m_attachButton = new QPushButton(QString::fromUtf8("\xf0\x9f\x93\x8e"), m_centralWidget);
         m_attachButton->setFixedWidth(32);
         m_attachButton->setObjectName("qtllm_attachButton");
-        m_attachButton->setToolTip("Attach pictures (or paste / drop them into the message field)");
+        m_attachButton->setToolTip(tr("Attach pictures (or paste / drop them into the message field)"));
         m_attachButton->setVisible(false);
         buttonLayout->addWidget(m_attachButton);
         connect(m_attachButton, &QPushButton::clicked, this, &ChatDockWidget::onAttachClicked);
@@ -281,7 +285,7 @@ namespace QtLLM
         m_loadButton->setIcon(style()->standardIcon(QStyle::SP_DialogOpenButton));
         m_loadButton->setFixedWidth(32);
         m_loadButton->setObjectName("qtllm_loadButton");
-        m_loadButton->setToolTip("Continue a saved conversation");
+        m_loadButton->setToolTip(tr("Continue a saved conversation"));
         m_loadButton->setVisible(false);
         buttonLayout->addWidget(m_loadButton);
         connect(m_loadButton, &QPushButton::clicked, this, &ChatDockWidget::onLoadClicked);
@@ -290,10 +294,10 @@ namespace QtLLM
 
         m_settingsButton = new QPushButton(QString::fromUtf8("\xe2\x9a\x99"), m_centralWidget);
         m_settingsButton->setFixedWidth(32);
-        m_settingsButton->setToolTip("Settings");
+        m_settingsButton->setToolTip(tr("Settings"));
         buttonLayout->addWidget(m_settingsButton);
 
-        m_cancelButton = new QPushButton("Cancel", m_centralWidget);
+        m_cancelButton = new QPushButton(tr("Cancel"), m_centralWidget);
         m_cancelButton->setStyleSheet("background-color: #e74c3c; color: white; padding: 4px 12px; border-radius: 4px;");
         m_cancelButton->setVisible(false);
 
@@ -604,17 +608,17 @@ namespace QtLLM
                 [this](const QString&, const QString& statusText) { setStatusText(statusText); });
         connect(m_client, &Client::compactionStarted, this, [this]() {
             m_compactButton->setEnabled(false);
-            setStatusText("Compacting conversation...");
+            setStatusText(tr("Compacting conversation..."));
         });
         connect(m_client, &Client::compactionFinished, this, [this](int before, int after) {
             m_compactButton->setEnabled(!m_isLoading);
             clearStatus();
-            addContextMarker(QString::fromUtf8("Context compacted \xc2\xb7 %1 \xe2\x86\x92 %2 tokens")
+            addContextMarker(tr("Context compacted \xc2\xb7 %1 \xe2\x86\x92 %2 tokens")
                                  .arg(humanTokenCount(before), humanTokenCount(after)));
         });
         connect(m_client, &Client::compactionFailed, this, [this](const QString& message) {
             m_compactButton->setEnabled(!m_isLoading);
-            setStatusText("Compaction failed: " + message);
+            setStatusText(tr("Compaction failed: %1").arg(message));
         });
         connect(m_client, &Client::responseDelta, this, &ChatDockWidget::appendAssistantDelta);
         // A new request inside the same turn (after a tool call): what follows
@@ -670,7 +674,7 @@ namespace QtLLM
         header->setCheckable(true);
         header->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         header->setArrowType(Qt::RightArrow);
-        header->setText(QStringLiteral("tool: %1").arg(toolName));
+        header->setText(tr("tool: %1").arg(toolName));
         header->setStyleSheet("QToolButton { border: none; color: #666; }");
 
         QLabel* details = new QLabel(card);
@@ -684,8 +688,8 @@ namespace QtLLM
         details->setProperty("toolDescription", description);
         details->setProperty("toolInput", QString::fromUtf8(
             QJsonDocument(input).toJson(QJsonDocument::Compact)));
-        details->setText(QString("<b>%1</b><br/>%2<pre>%3</pre><i>running...</i>")
-            .arg(toolName.toHtmlEscaped(), description.toHtmlEscaped(), jsonBlock(input)));
+        details->setText(QString("<b>%1</b><br/>%2<pre>%3</pre><i>%4</i>")
+            .arg(toolName.toHtmlEscaped(), description.toHtmlEscaped(), jsonBlock(input), tr("running...")));
 
         connect(header, &QToolButton::toggled, details, [header, details](bool on) {
             details->setVisible(on);
@@ -709,12 +713,12 @@ namespace QtLLM
             QPointer<QLabel> details = it->takeFirst();
             if (!details)
                 continue;   // card was destroyed (e.g. clearMessages)
-            details->setText(QString("<b>%1</b><br/>%2<pre>%3</pre><b>Result</b><pre>%4</pre>")
+            details->setText(QString("<b>%1</b><br/>%2<pre>%3</pre><b>%5</b><pre>%4</pre>")
                 .arg(toolName.toHtmlEscaped(),
                      details->property("toolDescription").toString().toHtmlEscaped(),
                      jsonBlock(QJsonDocument::fromJson(
                          details->property("toolInput").toString().toUtf8()).object()),
-                     jsonBlock(result)));
+                     jsonBlock(result), tr("Result")));
             break;
         }
         if (it->isEmpty())
@@ -732,19 +736,19 @@ namespace QtLLM
         const QString defName = QStringLiteral("conversation_%1.json")
             .arg(QDateTime::currentDateTime().toString("yyyyMMdd_hhmmss"));
         const QString path = QFileDialog::getSaveFileName(
-            this, QString::fromUtf16(u"Konversation speichern"),
+            this, tr("Save conversation"),
             defName, QStringLiteral("JSON (*.json)"));
         if (path.isEmpty())
             return;
 
         QFile f(path);
         if (!f.open(QIODevice::WriteOnly | QIODevice::Text)) {
-            setStatusText(QString::fromUtf16(u"Speichern fehlgeschlagen."));
+            setStatusText(tr("Saving failed."));
             return;
         }
         f.write(QJsonDocument(m_client->exportConversation()).toJson(QJsonDocument::Indented));
         f.close();
-        setStatusText(QString::fromUtf16(u"Konversation gespeichert: ") + path);
+        setStatusText(tr("Conversation saved: %1").arg(path));
     }
 
     void ChatDockWidget::setSendButtonText(const QString& text)
@@ -817,7 +821,7 @@ namespace QtLLM
             // an empty text, so pictures alone still need words.
             if (trimmed.isEmpty())
                 trimmed = shown = QStringLiteral("See the attached picture.");
-            shown += QStringLiteral("\n[%1 picture(s) attached]").arg(m_pendingImages.size());
+            shown += QLatin1Char('\n') + tr("[%1 picture(s) attached]").arg(m_pendingImages.size());
             if (m_client)
                 m_client->attachImages(m_pendingImages);
             else
@@ -847,7 +851,7 @@ namespace QtLLM
     void ChatDockWidget::attachImages(const QList<QImage>& images)
     {
         if (m_client && !m_client->supportsImageInput()) {
-            setStatusText("The current provider cannot take pictures.");
+            setStatusText(tr("The current provider cannot take pictures."));
             return;
         }
         for (const QImage& image : images) {
@@ -882,7 +886,8 @@ namespace QtLLM
     void ChatDockWidget::onAttachClicked()
     {
         const QStringList paths = QFileDialog::getOpenFileNames(
-            this, "Attach pictures", QString(), "Pictures (*.png *.jpg *.jpeg *.bmp *.gif *.webp)");
+            this, tr("Attach pictures"), QString(),
+            tr("Pictures") + QStringLiteral(" (*.png *.jpg *.jpeg *.bmp *.gif *.webp)"));
         QList<QImage> images;
         for (const QString& path : paths)
             images.append(QImage(path));
@@ -905,7 +910,7 @@ namespace QtLLM
         auto* remove = new QToolButton(m_attachRow);
         remove->setText(QString::fromUtf8("\xc3\x97"));
         remove->setObjectName("qtllm_attachClear");
-        remove->setToolTip("Remove the attached pictures");
+        remove->setToolTip(tr("Remove the attached pictures"));
         connect(remove, &QToolButton::clicked, this, [this]() {
             m_pendingImages.clear();
             // Not under the button that is being clicked.
@@ -952,7 +957,7 @@ namespace QtLLM
         // (Client::sendToolMessage) in between breaks that pairing.
         const QString prompt = m_client->removeLastExchange();
         if (prompt.isEmpty()) {
-            setStatusText("There is no message to take back.");
+            setStatusText(tr("There is no message to take back."));
             return QString();
         }
         removeLastExchangeBubbles();
@@ -985,7 +990,7 @@ namespace QtLLM
             m_userBubbles.removeLast();
         const int from = m_userBubbles.isEmpty() ? -1 : m_messagesLayout->indexOf(m_userBubbles.last());
         if (prompt.isEmpty() || from < 0) {
-            setStatusText("There is no message to take back.");
+            setStatusText(tr("There is no message to take back."));
             return;
         }
 
@@ -1040,7 +1045,7 @@ namespace QtLLM
             else
                 addAssistantMessage(message["content"].toString());
         }
-        addContextMarker("Conversation loaded");
+        addContextMarker(tr("Conversation loaded"));
         return true;
     }
 
@@ -1049,18 +1054,18 @@ namespace QtLLM
         if (!m_client)
             return;
         const QString path = QFileDialog::getOpenFileName(
-            this, "Continue a saved conversation", QString(), "JSON (*.json)");
+            this, tr("Continue a saved conversation"), QString(), "JSON (*.json)");
         if (path.isEmpty())
             return;
         QFile file(path);
         if (!file.open(QIODevice::ReadOnly)) {
-            setStatusText("Could not open " + path);
+            setStatusText(tr("Could not open %1").arg(path));
             return;
         }
         const QJsonObject exported = QJsonDocument::fromJson(file.readAll()).object();
         if (!loadConversation(exported))
-            setStatusText(QString("This conversation cannot be continued here - it was saved with "
-                                  "the provider \"%1\".").arg(exported["provider"].toString()));
+            setStatusText(tr("This conversation cannot be continued here - it was saved with "
+                             "the provider \"%1\".").arg(exported["provider"].toString()));
     }
 
     void ChatDockWidget::setInputText(const QString& text)
@@ -1107,12 +1112,12 @@ namespace QtLLM
             return;
         }
         if (!m_client->compactConversation())
-            setStatusText("Nothing to compact right now.");
+            setStatusText(tr("Nothing to compact right now."));
     }
 
     void ChatDockWidget::addContextClearedMarker()
     {
-        addContextMarker(QString::fromUtf16(u"Context cleared"));
+        addContextMarker(tr("Context cleared"));
     }
 
     void ChatDockWidget::addContextMarker(const QString& text)

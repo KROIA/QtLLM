@@ -17,9 +17,12 @@
 #include <QSharedPointer>
 #include <functional>
 
+class QThreadPool;
+
 namespace QtLLM {
 
 class ContextInfoProvider;
+struct ClientLifetime;
 
 // Selects which LLM provider protocol Client uses internally.
 enum class Provider {
@@ -85,6 +88,18 @@ private:
 // A tool that answers later: the handler returns immediately and calls
 // done.finish(result) when the work is done.
 using AsyncToolHandler = std::function<void(const QJsonObject& input, ToolCompletion done)>;
+
+// A background tool's handler (Client::registerBackgroundTool) that can give
+// up: isCancelled() turns true when nobody waits for the result any more -
+// the call timed out, or the client is being destroyed. Called on the worker
+// thread.
+using CancellableToolHandler = std::function<QJsonObject(const QJsonObject& input,
+                                                         const std::function<bool()>& isCancelled)>;
+
+// Sees every tool result before the model does, and returns what the model
+// gets instead - to redact secrets, personal data, paths. See
+// Client::setToolResultFilter().
+using ToolResultFilter = std::function<QJsonObject(const QString& toolName, const QJsonObject& result)>;
 
 // How large the conversation may get, and what happens when it gets there.
 struct QT_LLM_API ContextPolicy
@@ -230,8 +245,19 @@ public:
 
     // Register a tool whose (ordinary, blocking) handler runs on a worker
     // thread, for work that takes a while: computation, file processing. The
-    // handler must not touch widgets.
+    // handler must not touch widgets. The threads are the client's own pool;
+    // the second form gets isCancelled() to check now and then. A handler
+    // must not wait for the GUI thread (BlockingQueuedConnection, a reply from
+    // a widget): while ~Client waits for the handlers, that thread waits too,
+    // so such a handler holds the destructor for the whole shutdown timeout.
     void registerBackgroundTool(const Tool& tool, ToolHandler handler);
+    void registerBackgroundTool(const Tool& tool, CancellableToolHandler handler);
+    // How long the destructor waits for background tool handlers still
+    // running, after telling them isCancelled(). A handler still going after
+    // that is left to finish on its own; its result goes nowhere. Default
+    // 3000 ms; negative = wait as long as it takes.
+    void setBackgroundToolShutdownTimeout(int ms);
+    int  backgroundToolShutdownTimeout() const { return m_backgroundShutdownTimeoutMs; }
 
     void unregisterTool(const QString& toolName);
 
@@ -347,6 +373,18 @@ public:
     // Consent gate before every tool execution (accept/decline pattern).
     // No handler set = everything allowed (default). Pass nullptr to reset.
     void setToolConsentHandler(ToolConsentHandler handler);
+
+    // Runs on every tool result on its way back, on the GUI thread, before
+    // the size cap (setMaxToolResultChars) and before toolCompleted(): the
+    // model, the chat and the history see only what it returns: the result
+    // of every registered tool - run_script and script_status of Scripting,
+    // a tool run through call_tool, find_tools, a timeout, the library's own
+    // errors (disabled, input that does not fit) - and also what callTool()
+    // hands to its caller, so a script calling a tool gets the filtered
+    // result too. Not filtered: the protocol's answer to a tool name that is
+    // not registered at all, which holds only the list of tool names.
+    // nullptr (default) = none.
+    void setToolResultFilter(ToolResultFilter filter);
 
     // Appends userMessage to history and sends the full conversation to the API.
     void sendPrompt(const QString& userMessage);
@@ -552,6 +590,7 @@ private:
     ToolCallHandler wrapHandler(const QString& toolName, const RegisteredTool& rt,
                                 const ToolCallOptions& options = ToolCallOptions());
     QJsonObject capResult(const QString& toolName, int toolLimit, QJsonObject result);
+    QJsonObject filteredResult(const QString& toolName, const QJsonObject& result) const;
     void finishCompaction(const QString& summary);
     void dropOldestTurns();
     void maybeAutoCompact();
@@ -576,6 +615,12 @@ private:
     QString                       m_usageAppTag;   // empty = fall back to the application name
     QString                       m_usageAgentTag; // empty = not an agent
     ToolConsentHandler            m_consentHandler;
+    ToolResultFilter              m_toolResultFilter;
+    QThreadPool*                  m_toolPool = nullptr;        // background tools; made on first use
+    // Shared with completions and background handlers, which may outlive the
+    // client; ~Client clears it under its lock.
+    QSharedPointer<ClientLifetime> m_lifetime;
+    int                           m_backgroundShutdownTimeoutMs = 3000;
     ContextWindowResolver         m_contextWindowResolver;
     AccessTokenProvider           m_accessTokenProvider;
     bool                          m_validateToolInput = false;

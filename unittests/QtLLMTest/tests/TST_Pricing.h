@@ -22,6 +22,7 @@ public:
         ADD_TEST(TST_Pricing::testInjectedOverridesLoaded);
         ADD_TEST(TST_Pricing::testResolverHasHighestPriority);
         ADD_TEST(TST_Pricing::testProviderPrefixNormalization);
+        ADD_TEST(TST_Pricing::testAutoFetchDisabled);
     }
 
 private:
@@ -173,6 +174,30 @@ private:
         // Both spellings resolve to the same entry
         TEST_COMPARE(reg.pricingFor("claude-special").inputPerMTok, 5.0);
         TEST_COMPARE(reg.pricingFor("Anthropic/Claude-Special").inputPerMTok, 5.0);
+        cleanRegistry();
+    }
+
+
+    TEST_FUNCTION(testAutoFetchDisabled)
+    {
+        TEST_START;
+
+        // main() turns autoFetch off for the whole run; restore that state
+        QtLLM::PricingRegistry& reg = cleanRegistry();
+        const bool wasAutoFetch = reg.autoFetch();
+
+        reg.setAutoFetch(false);
+        TEST_ASSERT(!reg.autoFetch());
+        const int before = reg.fetchRequestCount();
+        reg.autoFetchOnce();
+        TEST_COMPARE(reg.fetchRequestCount(), before);
+        {
+            // Port 9 (discard): no server, nothing reaches the network
+            QtLLM::Client client(QtLLM::Provider::Ollama, "http://127.0.0.1:9");
+        }
+        TEST_COMPARE(reg.fetchRequestCount(), before);
+
+        reg.setAutoFetch(wasAutoFetch);
         cleanRegistry();
     }
 };

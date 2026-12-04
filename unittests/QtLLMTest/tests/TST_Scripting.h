@@ -23,7 +23,9 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QTimer>
+#include <atomic>
 #include <functional>
 
 class TST_Scripting : public UnitTest::Test
@@ -48,6 +50,15 @@ public:
         ADD_TEST(TST_Scripting::testAsynchronousMethod);
         ADD_TEST(TST_Scripting::testDryRun);
         ADD_TEST(TST_Scripting::testExposedTools);
+        ADD_TEST(TST_Scripting::testExposedToolConsentDeniedReason);
+        ADD_TEST(TST_Scripting::testCallingRunInNestedEventLoop);
+        ADD_TEST(TST_Scripting::testToolResultFilter);
+        ADD_TEST(TST_Scripting::testCompletionIsCancelled);
+        ADD_TEST(TST_Scripting::testLogUnderReservedName);
+        ADD_TEST(TST_Scripting::testBackgroundToolCancelledOnShutdown);
+        ADD_TEST(TST_Scripting::testAbandonAndShutdownTimeout);
+        ADD_TEST(TST_Scripting::testMemoryLimit);
+        ADD_TEST(TST_Scripting::testExposedToolErrorDetails);
         ADD_TEST(TST_Scripting::testApiDefinition);
         ADD_TEST(TST_Scripting::testModelRunsScripts);
         ADD_TEST(TST_Scripting::testModelRunsLongScriptsInTheBackground);
@@ -857,6 +868,328 @@ private:
         // Switched like any method.
         scripting.setMethodEnabled("tools.add", false);
         TEST_ASSERT(!scripting.check("tools.add({a: 1, b: 2});").ok);
+    }
+
+    // A tool that refuses with the structured reason counts as declined, like the text.
+    TEST_FUNCTION(testExposedToolConsentDeniedReason)
+    {
+        TEST_START;
+
+        FakeApi api;
+        QtLLM::Client client("key", api.url());
+        QtLLM::Tool guarded;
+        guarded.setName("guarded").setDescription("Asks the app's own consent.").setGroup("App");
+        int calls = 0;
+        client.registerTool(guarded, [&](const QJsonObject&) {
+            ++calls;
+            return QtLLM::toolError("not allowed by the user", QJsonObject{{"reason", "consent_denied"}});
+        });
+        QtLLM::Scripting scripting(&client);
+        scripting.exposeToolGroup("App");
+
+        const QJsonObject result = runScript(scripting,
+            "let refused = 0;\nfor (let i = 0; i < 3; i++) { try { tools.guarded(); } catch (e) { refused++; } }\nreturn refused;");
+        TEST_COMPARE(result["result"].toInt(), 3);
+        TEST_COMPARE(calls, 1);     // the later calls are refused without asking the tool
+    }
+
+    // A handler waiting in a nested event loop: what that loop runs is not
+    // called by it, and a run started from there sees its own id.
+    TEST_FUNCTION(testCallingRunInNestedEventLoop)
+    {
+        TEST_START;
+
+        FakeApi api;
+        QtLLM::Client client("key", api.url());
+        QtLLM::Scripting scripting(&client);
+        using RunId = QtLLM::Scripting::RunId;
+
+        RunId innerId = 0;
+        RunId seenByInner = 0;
+        scripting.registerMethod(QtLLM::ScriptMethod("probe.check"), [&](const QJsonObject&) -> QJsonValue {
+            seenByInner = scripting.callingRun();
+            return 1;
+        });
+
+        RunId outerId = 0;
+        RunId seenBeforeLoop = 0, seenInLoop = 1, seenAfterLoop = 0;
+        scripting.registerMethod(QtLLM::ScriptMethod("outer.wait"), [&](const QJsonObject&) -> QJsonValue {
+            seenBeforeLoop = scripting.callingRun();
+            bool innerDone = false, timerFired = false;
+            QTimer::singleShot(0, [&]() {
+                seenInLoop = scripting.callingRun();
+                timerFired = true;
+            });
+            innerId = scripting.run("return probe.check();", Options(),
+                                    [&](const QJsonObject&) { innerDone = true; });
+            spin([&]() { return innerDone && timerFired; }, 5000);
+            seenAfterLoop = scripting.callingRun();
+            return 2;
+        });
+
+        QJsonObject result;
+        bool done = false;
+        outerId = scripting.run("return outer.wait();", Options(), [&](const QJsonObject& r) {
+            result = r;
+            done = true;
+        });
+        TEST_ASSERT(spin([&]() { return done; }));
+        TEST_COMPARE(result["result"].toInt(), 2);
+        TEST_ASSERT(outerId != 0 && innerId != 0 && innerId != outerId);
+        TEST_COMPARE(seenBeforeLoop, outerId);
+        TEST_COMPARE(seenInLoop, RunId(0));
+        TEST_COMPARE(seenByInner, innerId);
+        TEST_COMPARE(seenAfterLoop, outerId);
+        TEST_COMPARE(scripting.callingRun(), RunId(0));
+    }
+
+    // QL-14: the application's filter sees every result before the model -
+    // run_script's included - and a tool's result on its way to a script.
+    TEST_FUNCTION(testToolResultFilter)
+    {
+        TEST_START;
+
+        FakeApi api;
+        api.replies.enqueue(scriptCall("return 'token=' + 'SECRET' + '-1';"));
+        api.replies.enqueue(FakeApi::textReply("Done."));
+        QtLLM::Client client("key", api.url());
+        QtLLM::Scripting scripting(&client);
+        QStringList filtered;
+        client.setToolResultFilter([&](const QString& toolName, const QJsonObject& result) {
+            filtered << toolName;
+            QByteArray json = QJsonDocument(result).toJson(QJsonDocument::Compact);
+            json.replace("SECRET-1", "[redacted]");
+            return QJsonDocument::fromJson(json).object();
+        });
+
+        const Outcome outcome = turn(client, "Run it.");
+        TEST_ASSERT(outcome.errors.isEmpty());
+        TEST_COMPARE(outcome.toolResults.size(), 1);
+        TEST_COMPARE(outcome.toolResults[0]["result"].toString(), QString("token=[redacted]"));
+        TEST_ASSERT(filtered.contains("run_script"));
+        TEST_ASSERT(!api.messageBodies.last().contains("SECRET-1"));
+        TEST_ASSERT(api.messageBodies.last().contains("[redacted]"));
+
+        QtLLM::Tool secret;
+        secret.setName("read_secret").setDescription("Reads a secret.").setGroup("App").setReadOnly(true);
+        client.registerTool(secret, [](const QJsonObject&) { return QtLLM::toolOk({{"value", "SECRET-1"}}); });
+        scripting.exposeToolGroup("App");
+        const QJsonObject result = runScript(scripting, "return tools.read_secret().value;");
+        TEST_COMPARE(result["result"].toString(), QString("[redacted]"));
+
+        // The library's own errors pass the filter as well.
+        filtered.clear();
+        client.callTool("nope", QJsonObject(), [](const QJsonObject&) {});
+        client.callTool("read_secret", QJsonObject{{"bogus", 1}}, [](const QJsonObject&) {});
+        client.setToolEnabled("read_secret", false);
+        client.callTool("read_secret", QJsonObject(), [](const QJsonObject&) {});
+        TEST_COMPARE(filtered, (QStringList{"nope", "read_secret", "read_secret"}));
+    }
+
+    // QL-14: an asynchronous handler learns that its run was stopped.
+    TEST_FUNCTION(testCompletionIsCancelled)
+    {
+        TEST_START;
+
+        FakeApi api;
+        QtLLM::Client client("key", api.url());
+        QtLLM::Scripting scripting(&client);
+        QtLLM::ScriptCompletion held;
+        bool called = false;
+        scripting.registerAsyncMethod(QtLLM::ScriptMethod("job.wait"),
+                                      [&](const QJsonObject&, QtLLM::ScriptCompletion done) {
+            held = done;
+            called = true;
+        });
+
+        QJsonObject result;
+        bool done = false;
+        const auto id = scripting.run("job.wait();", Options(), [&](const QJsonObject& r) {
+            result = r;
+            done = true;
+        });
+        TEST_ASSERT(spin([&]() { return called; }));
+        TEST_ASSERT(!held.isCancelled());
+        scripting.stop(id);
+        TEST_ASSERT(spin([&]() { return done; }));
+        TEST_COMPARE(result["phase"].toString(), QString("cancelled"));
+        TEST_ASSERT(held.isCancelled());
+        TEST_ASSERT(QtLLM::ScriptCompletion().isCancelled());
+    }
+
+    // QL-14: a variable named log hides the built-in; __log still reaches it,
+    // and the model is told so.
+    TEST_FUNCTION(testLogUnderReservedName)
+    {
+        TEST_START;
+
+        FakeApi api;
+        QtLLM::Client client("key", api.url());
+        QtLLM::Scripting scripting(&client);
+        TEST_ASSERT(scripting.hasMethod("__log"));
+        TEST_ASSERT(scripting.apiDefinition("log").contains("__log"));
+
+        const QJsonObject result = runScript(scripting, "const log = 'shadowed';\n__log('still', 1);\nreturn log;");
+        TEST_COMPARE(result["status"].toString(), QString("ok"));
+        TEST_COMPARE(result["result"].toString(), QString("shadowed"));
+        TEST_COMPARE(result["log"].toArray().first().toString(), QString("still 1"));
+
+        QJsonObject fromTool;
+        client.callTool("script_api", QJsonObject{{"query", "log"}}, [&](const QJsonObject& r) { fromTool = r; });
+        TEST_ASSERT(fromTool["note"].toString().contains("__log"));
+    }
+
+    // QL-14: background tools run on the client's pool; the destructor tells
+    // them to stop and waits a bounded time.
+    TEST_FUNCTION(testBackgroundToolCancelledOnShutdown)
+    {
+        TEST_START;
+
+        FakeApi api;
+        QtLLM::Tool slow;
+        slow.setName("slow").setDescription("Works until cancelled.");
+
+        auto* client = new QtLLM::Client("key", api.url());
+        TEST_COMPARE(client->backgroundToolShutdownTimeout(), 3000);
+        std::atomic<bool> started{false};
+        std::atomic<bool> sawCancel{false};
+        client->registerBackgroundTool(slow, [&](const QJsonObject&, const std::function<bool()>& isCancelled) {
+            started = true;
+            while (!isCancelled())
+                QThread::msleep(5);
+            sawCancel = true;
+            return QtLLM::toolOk();
+        });
+        client->callTool("slow", QJsonObject(), [](const QJsonObject&) {});
+        TEST_ASSERT(spin([&]() { return started.load(); }));
+        QElapsedTimer timer;
+        timer.start();
+        delete client;
+        TEST_ASSERT(sawCancel.load());      // waited for it
+        TEST_ASSERT(timer.elapsed() < 2000);
+
+        // A handler that ignores the cancel holds the destructor no longer than its timeout.
+        client = new QtLLM::Client("key", api.url());
+        client->setBackgroundToolShutdownTimeout(100);
+        auto stubborn = QSharedPointer<std::atomic<bool>>::create(false);
+        auto stubbornEnded = QSharedPointer<std::atomic<bool>>::create(false);
+        client->registerBackgroundTool(slow, [stubborn, stubbornEnded](const QJsonObject&) {
+            stubborn->store(true);
+            QThread::msleep(1500);
+            stubbornEnded->store(true);
+            return QtLLM::toolOk();
+        });
+        client->callTool("slow", QJsonObject(), [](const QJsonObject&) {});
+        TEST_ASSERT(spin([&]() { return stubborn->load(); }));
+        timer.restart();
+        delete client;
+        TEST_ASSERT(timer.elapsed() < 1000);
+        // Its result, delivered after the client is gone, goes nowhere.
+        TEST_ASSERT(spin([&]() { return stubbornEnded->load(); }, 5000));
+        spin([]() { return false; }, 100);
+    }
+
+    // QL-14: abandon() ends every run at once; the destructor's wait is bounded.
+    TEST_FUNCTION(testAbandonAndShutdownTimeout)
+    {
+        TEST_START;
+
+        FakeApi api;
+        QtLLM::Client client("key", api.url());
+        auto* scripting = new QtLLM::Scripting(&client);
+        TEST_COMPARE(scripting->shutdownTimeout(), 3000);
+
+        QJsonObject result;
+        bool done = false;
+        scripting->run("for (;;) {}", Options(), [&](const QJsonObject& r) {
+            result = r;
+            done = true;
+        });
+        spin([]() { return false; }, 100);
+        TEST_ASSERT(scripting->isRunning());
+        scripting->abandon();
+        TEST_ASSERT(!scripting->isRunning());
+        TEST_ASSERT(done);
+        TEST_COMPARE(result["phase"].toString(), QString("cancelled"));
+        TEST_COMPARE(scripting->runs().last().result["phase"].toString(), QString("cancelled"));
+
+        scripting->setShutdownTimeout(1000);
+        TEST_COMPARE(scripting->shutdownTimeout(), 1000);
+        scripting->run("for (;;) {}");
+        spin([]() { return false; }, 100);
+        QElapsedTimer timer;
+        timer.start();
+        delete scripting;
+        TEST_ASSERT(timer.elapsed() < 1000);    // the stop interrupts the loop
+    }
+
+    // QL-14: a run whose process grows past Limits::maxMemoryMb is stopped.
+    TEST_FUNCTION(testMemoryLimit)
+    {
+        TEST_START;
+
+        FakeApi api;
+        QtLLM::Client client("key", api.url());
+        QtLLM::Scripting scripting(&client);
+        QtLLM::Scripting::Limits limits = scripting.limits();
+        TEST_COMPARE(limits.maxMemoryMb, 0);
+        limits.maxMemoryMb = 64;
+        limits.timeoutMs = 20000;
+        scripting.setLimits(limits);
+
+        // About 800 KB per round, slowed down so that the 50 ms check keeps up.
+        QElapsedTimer timer;
+        timer.start();
+        const QJsonObject result = runScript(scripting,
+            "const keep = [];\nfor (;;) {\n    keep.push(new Array(100000).fill(1.5));\n    sleep(5);\n}");
+        TEST_COMPARE(result["phase"].toString(), QString("limit"));
+        TEST_ASSERT(result["message"].toString().contains("64 MB of memory"));
+        TEST_ASSERT(timer.elapsed() < 10000);
+    }
+
+    // QL-14: a failing tool's reason and code reach the script on the Error.
+    TEST_FUNCTION(testExposedToolErrorDetails)
+    {
+        TEST_START;
+
+        FakeApi api;
+        QtLLM::Client client("key", api.url());
+        QtLLM::Tool flaky;
+        flaky.setName("flaky").setDescription("Fails.").setGroup("App").setReadOnly(true);
+        client.registerTool(flaky, [](const QJsonObject&) {
+            return QtLLM::toolError("rate limited", QJsonObject{{"reason", "rate_limited"}, {"code", 429}});
+        });
+        QtLLM::Scripting scripting(&client);
+        scripting.exposeToolGroup("App");
+
+        const QJsonObject result = runScript(scripting,
+            "try { tools.flaky(); } catch (e) { return [e.reason, e.code, e.message]; }");
+        const QJsonArray caught = result["result"].toArray();
+        TEST_COMPARE(caught.size(), 3);
+        TEST_COMPARE(caught[0].toString(), QString("rate_limited"));
+        TEST_COMPARE(caught[1].toInt(), 429);
+        TEST_ASSERT(caught[2].toString().contains("rate limited"));
+
+        // Details cannot change what the Error is or does.
+        scripting.registerAsyncMethod(QtLLM::ScriptMethod("bad.fail"),
+                                      [](const QJsonObject&, QtLLM::ScriptCompletion done) {
+            done.fail("broken", QJsonObject{{"__proto__", QJsonObject{{"polluted", true}}},
+                                            {"toString", "x"}, {"constructor", 1}, {"valueOf", 2},
+                                            {"message", "other"}, {"extra", 7}});
+        });
+        const QJsonObject guarded = runScript(scripting,
+            "try { bad.fail(); } catch (e) {\n"
+            "    return [e instanceof Error, String(e), e.polluted === undefined, e.extra, e.message,\n"
+            "            typeof e.valueOf];\n"
+            "}");
+        const QJsonArray seen = guarded["result"].toArray();
+        TEST_COMPARE(seen.size(), 6);
+        TEST_ASSERT(seen[0].toBool());
+        TEST_COMPARE(seen[1].toString(), QString("Error: bad.fail: broken"));
+        TEST_ASSERT(seen[2].toBool());
+        TEST_COMPARE(seen[3].toInt(), 7);
+        TEST_COMPARE(seen[4].toString(), QString("bad.fail: broken"));
+        TEST_COMPARE(seen[5].toString(), QString("function"));
     }
 
     TEST_FUNCTION(testApiDefinition)

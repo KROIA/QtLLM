@@ -377,7 +377,7 @@ void registerListDirectory(Client* client, QWidget* dialogParent, bool confirm)
     client->registerTool(tool, [parent, confirm](const QJsonObject& args) -> QJsonObject {
         if (confirm && !filesystemAccessAllowed(parent, FsAccess::Read,
                 QCoreApplication::translate("QtLLM::BuiltinTools", "List directory:\n%1").arg(args["path"].toString())))
-            return toolError("user declined");
+            return toolError("user declined", {{"reason", "consent_denied"}});
         QDir dir(args["path"].toString());
         if (!dir.exists())
             return toolError("directory does not exist",
@@ -440,7 +440,7 @@ void registerReadTextFile(Client* client, QWidget* dialogParent, bool confirm)
         const QString path = args["path"].toString();
         if (confirm && !filesystemAccessAllowed(parent, FsAccess::Read,
                 QCoreApplication::translate("QtLLM::BuiltinTools", "Read file:\n%1").arg(path)))
-            return toolError("user declined");
+            return toolError("user declined", {{"reason", "consent_denied"}});
         QFile file(path);
         if (!file.exists())
             return toolError("file does not exist", {{"path", path}});
@@ -493,7 +493,7 @@ void registerWriteTextFile(Client* client, QWidget* dialogParent, bool confirm)
                     .arg(args.value("append").toBool(false) ? QCoreApplication::translate("QtLLM::BuiltinTools", "Append to")
                                                             : QCoreApplication::translate("QtLLM::BuiltinTools", "Write"))
                     .arg(path)))
-            return toolError("user declined");
+            return toolError("user declined", {{"reason", "consent_denied"}});
         QIODevice::OpenMode mode = QIODevice::WriteOnly | QIODevice::Text;
         if (args.value("append").toBool(false))
             mode |= QIODevice::Append;

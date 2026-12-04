@@ -1,4 +1,5 @@
 #include "Pricing.h"
+#include "DataDirectory.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -225,12 +226,36 @@ QUrl PricingRegistry::defaultLiteLlmUrl()
 
 QString PricingRegistry::cacheFilePath() const
 {
-    return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
-           + QStringLiteral("/QtLLM/litellm_pricing.json");
+    return dataDirectory() + QStringLiteral("/litellm_pricing.json");
+}
+
+void PricingRegistry::setAutoFetch(bool enabled)
+{
+    m_autoFetch = enabled;
+}
+
+bool PricingRegistry::autoFetch() const
+{
+    return m_autoFetch;
+}
+
+void PricingRegistry::autoFetchOnce()
+{
+    if (!m_autoFetch || m_autoFetched)
+        return;
+    m_autoFetched = true;
+    fetchOnlinePricing();
+}
+
+int PricingRegistry::fetchRequestCount() const
+{
+    return m_fetchRequestCount;
 }
 
 void PricingRegistry::fetchOnlinePricing(const QUrl& url, int maxCacheAgeDays)
 {
+    ++m_fetchRequestCount;
+
     // 1) Serve from the disk cache immediately (stale data beats fallback).
     const QString cachePath = cacheFilePath();
     bool cacheFresh = false;

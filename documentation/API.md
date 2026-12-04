@@ -21,10 +21,12 @@ Contents:
 - [InterviewWidget](#qtllminterviewwidget)
 - [ChatDockWidget](#qtllmchatdockwidget)
 - [SettingsDialog](#qtllmsettingsdialog)
+- [CredentialStore](#qtllmcredentialstore)
 - [ToolSettingsWidget](#qtllmtoolsettingswidget)
 - [UsageStats](#qtllmusagestats)
 - [PricingRegistry](#qtllmpricingregistry)
 - [UsageHistory](#qtllmusagehistory)
+- [Data directory](#data-directory)
 - [OllamaManager](#qtllmollamamanager)
 - [Streaming, effort and context](#streaming-effort-and-context)
 - [Asynchronous tools](#asynchronous-tools)
@@ -52,6 +54,16 @@ enum class Provider { Claude, Ollama, ClaudeCode, OpenAI };
 | `Provider::Ollama` | Ollama local inference server |
 | `Provider::OpenAI` | Any server speaking the OpenAI Chat Completions API: LM Studio, llama.cpp, vLLM, Ollama's `/v1`, api.openai.com. `url` is the base (`http://localhost:1234/v1`); `apiKey` may be empty |
 | `Provider::ClaudeCode` | The user's claude.ai subscription, through the installed Claude Code CLI. `url` and `apiKey` are unused. See [Providers.md](Providers.md#claude-subscription-claude-code-login) |
+
+The `claude` executable for `Provider::ClaudeCode` is resolved by `ClaudeCodeProtocol::findExecutable()` for every turn and for `queryAuthStatus()` (and so for `SettingsDialog`'s subscription status):
+
+| Static function of `ClaudeCodeProtocol` | Description |
+|---|---|
+| `setExecutablePath(const QString&)` | Process-wide override, e.g. a bundled or non-standard install (on Windows `claude.cmd` / `claude.exe`). Empty (default) = look it up. GUI thread only |
+| `executablePath()` | The override set above |
+| `findExecutable()` | Full path used, in this order: `setExecutablePath()`, the environment variable `QTLLM_CLAUDE_EXECUTABLE`, `PATH`, `~/.local/bin`. An explicit path (setter or variable) may omit the extension on Windows (`C:/tools/claude` finds `claude.exe` / `claude.cmd`); one that names no executable gives an empty result instead of falling back to the search |
+| `workingDirectory()` | `dataDirectory() + "/claude-code"`, where the CLI runs |
+| `queryAuthStatus(QObject* context, callback)` | Runs `claude auth status` asynchronously; the callback gets the parsed object or an empty one |
 
 ---
 
@@ -129,10 +141,13 @@ Handlers are called synchronously on the Qt event loop thread — this is guaran
 | `setValidateToolInput(bool)` / `validateToolInput()` | Opt-in schema validation before the handler runs (required fields, types, enum values case-insensitively). Default **off** |
 | `setMaxToolCallsPerTurn(int)` / `maxToolCallsPerTurn()` | Cap on executed tool calls per user turn; `0` = unlimited (default). Over the cap, handlers are skipped and `toolCallLimitReached(int)` is emitted once per turn |
 | `setToolConsentHandler(ToolConsentHandler)` | Accept/decline gate called synchronously on the GUI thread before every handler. Return `false` → handler skipped, model receives `"user declined"`. `nullptr` resets (default: everything allowed) |
+| `setToolResultFilter(ToolResultFilter)` | Sees every tool result on its way back and returns what is passed on instead — to redact secrets, personal data, paths. GUI thread, before the size cap and `toolCompleted()`. Covers the result of every registered tool (`run_script` and `script_status` of `Scripting`, a tool run through `call_tool`, `find_tools`, timeouts, the library's own errors such as "tool is disabled" or input that does not fit) and what `callTool()` hands its caller, so a script calling a tool gets the filtered result too. Not filtered: the protocol's answer to a tool name that is not registered at all, which holds only the list of tool names. `nullptr` (default) = none |
 
 ```cpp
 using ToolConsentHandler =
     std::function<bool(const QString& toolName, const QJsonObject& input)>;
+using ToolResultFilter =
+    std::function<QJsonObject(const QString& toolName, const QJsonObject& result)>;
 ```
 
 Execution order per tool call: **call cap → validation → consent → handler**.
@@ -705,7 +720,7 @@ Optional features, off by default: `setImageInputEnabled(bool)` (paste, drop or 
 
 ## `QtLLM::SettingsDialog`
 
-Ready-made settings dialog (`QDialog`) with six tabs: **Settings** (provider, API key, endpoint, model incl. auto-detection, system prompt, font size), **Tools**, **Scripts** (only while a `Scripting` object is set with `setScripting()` and scripting is built in), **Statistik** (usage charts), **Context**, and **Agents**.
+Ready-made settings dialog (`QDialog`) with six tabs: **Settings** (provider, API key, endpoint, model incl. auto-detection, system prompt, font size), **Tools**, **Scripts** (only while a `Scripting` object is set with `setScripting()` and scripting is built in), **Statistics** (usage charts), **Context**, and **Agents**.
 
 **Apply** applies and leaves the window open, **Apply and close** applies and closes it (`Accepted`), **Cancel** drops what was not applied and closes it. Two ways to open it: `exec()` (or `open()`) is modal, the application waits; `show()` makes it a window beside the application, which stays usable. For such a window, `setAttribute(Qt::WA_DeleteOnClose)` and a `QPointer` to bring the open one forward instead of opening a second (the LibraryExample does this).
 
@@ -715,30 +730,81 @@ The **Agents** tab is a read-only view of every live [`Agent`](#qtllmagent) in t
 |---|---|
 | `provider()` / `setProvider(Provider)` | `SettingsDialog::Provider { Claude, Ollama, Foundry, ClaudeSubscription, OpenAICompatible }` — values are stable, safe to persist as int |
 | `apiKey()` / `setApiKey`, `model()` / `setModel`, `endpointUrl()` / `setEndpointUrl`, `ollamaUrl()` / `setOllamaUrl`, `foundryApiKey()` / `setFoundryApiKey`, `foundryEndpointUrl()` / `setFoundryEndpointUrl`, `systemPrompt()` / `setSystemPrompt`, `fontSizePercent()` / `setFontSizePercent` | Field access. Each provider keeps its own credentials. `foundryEndpointUrl()` completes a bare resource URL with `/v1/messages` |
-| `setTabVisible(Tab, bool)` / `isTabVisible(Tab)` | Hide a tab (`Settings, Tools, Statistics, Context, Agents, Scripts`; `Statistics` is the **Statistik** tab) |
+| `setTabVisible(Tab, bool)` / `isTabVisible(Tab)` | Hide a tab (`Settings, Tools, Statistics, Context, Agents, Scripts`) |
 | `setAvailableProviders(QList<Provider>)` | Which providers the user can choose from |
 | `toolSettingsWidget()` | The Tools tab's list ([`ToolSettingsWidget`](#qtllmtoolsettingswidget)) |
 | `setScripting(ScriptHost::ScriptEngine*)` / `scriptsWidget()` | Bind the application's `Scripting`: adds the **Scripts** tab. `scriptsWidget()` returns that tab's `ScriptsWidget`. Without scripting built in both do nothing |
 | `isModelAllowed(Provider, QString model)` | Whether the model passes that provider's `ProviderPolicy` (`allowedModels` / `blockedModels`) |
-| `showToolCalls()` / `setShowToolCalls(bool)` | The "Tool-Calls im Chat anzeigen" check box on the Settings tab (debug option: tool calls as cards in the chat, see `ChatDockWidget::setShowToolCalls`) |
+| `showToolCalls()` / `setShowToolCalls(bool)` | The "Show tool calls in the chat" check box on the Settings tab (debug option: tool calls as cards in the chat, see `ChatDockWidget::setShowToolCalls`) |
 | `setFontSizeLabel(QString)` | Text of the font size row's label (default `"Font Size:"`) |
 | `openAiUrl()` / `openAiApiKey()` and setters | Fields of the OpenAI-compatible provider |
 | `applyTo(Client*)` | Push provider, credentials, model and system prompt into a client in one call. Switches the client's provider only when the kind of backend changed |
 | `effort()` / `setEffort`, `contextPolicy()` / `setContextPolicy` | Effort combo on the Settings tab; context limit, automatic compaction and strategy on the Context tab (which also has **Compact now**) |
 | `setAvailableModels(QStringList)` | Populate the model combo (preserves current text) |
 | `setUsageHistory(UsageHistory*)` | Wire the statistics tab to live data |
+| `setCredentialStore(CredentialStore*)` | Keep the API keys in a [`CredentialStore`](#qtllmcredentialstore): the key fields are filled from it when the dialog is shown and written back on Apply. A key that comes from the environment (`CredentialStore::fromEnvironment()`) is shown read-only with a tooltip naming the variable, and is not copied into the file. Providers whose endpoint belongs to the application (`ProviderPolicy::endpointEditable == false`) are left alone. The store must outlive the dialog. Without a store the keys are only in the fields, as before |
 | `setClient(Client*)` | Fill the **Tools** tab: every registered tool grouped by `group()`, with title, name, description and an enable checkbox. Toggles are applied in one batch on Apply |
 
 | Signal | When emitted |
 |---|---|
 | `settingsApplied()` | Apply clicked (after tool toggles were applied) |
-| `detectModelsRequested()` | "Modelle laden" clicked — connect to `Client::fetchAvailableModels`, feed `modelsAvailable` back into `setAvailableModels` |
+| `detectModelsRequested()` | "Load models" clicked — connect to `Client::fetchAvailableModels`, feed `modelsAvailable` back into `setAvailableModels` |
+
+---
+
+## Data directory
+
+Everything QtLLM writes on its own goes into one folder (`#include "DataDirectory.h"`, also in `QtLLM.h`):
+
+| Path | Content |
+|---|---|
+| `litellm_pricing.json` | `PricingRegistry` cache of the LiteLLM price list |
+| `usage_history.jsonl` | Default `UsageHistory` file (`setFilePath()` still wins) |
+| `claude-code/` | Working directory of the Claude Code CLI (`ClaudeCodeProtocol::workingDirectory()`) and its per-turn prompt/MCP files |
+| `credentials.json` | Default [`CredentialStore`](#qtllmcredentialstore) file (`setFilePath()` still wins) |
+
+| Function | Description |
+|---|---|
+| `QtLLM::setDataDirectory(QString)` | Use this folder. Empty = default `QStandardPaths::GenericDataLocation + "/QtLLM"`, shared by all QtLLM apps of the user. Call from the GUI thread, before creating `Client`s: a `UsageHistory` keeps the file it opened at construction, a `CredentialStore` fixes its path when constructed |
+| `QtLLM::dataDirectory()` | The folder in use. It is created when something is written |
+
+`OAuth2Session` has no default file; the application picks its token file with `setTokenStorePath()`.
+
+---
+
+## `QtLLM::CredentialStore`
+
+Keeps API keys out of the application's settings files. One JSON file maps a provider id to its key; on Windows each key is sealed with DPAPI for the current user, elsewhere the file is plain and readable by its owner only (0600). The file is read and written on every call; use a store from one thread.
+
+```cpp
+QtLLM::CredentialStore store;            // <dataDirectory()>/credentials.json
+store.setUseEnvironment(true);           // OPENAI_API_KEY etc. win over the file
+settingsDialog->setCredentialStore(&store);
+```
+
+| Method | Description |
+|---|---|
+| `setFilePath(QString)` / `filePath()` | The store file. Default: `dataDirectory()` + `/credentials.json` (taken when the store is constructed); the folder is created on the first write |
+| `setKey(QString provider, QString key)` | Store a key; an empty key removes it. `false` when the file could not be written, or exists but cannot be read (it is then left untouched) |
+| `key(QString provider)` | The key, empty when there is none |
+| `remove(QString provider)` | Drop a provider's key |
+| `setUseEnvironment(bool)` / `useEnvironment()` | Off by default. When on, a set environment variable wins over the file |
+| `fromEnvironment(QString provider)` | Whether `key()` currently returns the environment variable (environment on, variable set and not empty) |
+| `environmentVariable(QString provider)` (static) | The variable read for a provider, empty if none |
+
+| Provider id | Constant | Environment variable |
+|---|---|---|
+| `claude` | `CredentialStore::Claude` | `ANTHROPIC_API_KEY` |
+| `foundry` | `CredentialStore::Foundry` | `ANTHROPIC_FOUNDRY_API_KEY` |
+| `openai-compatible` | `CredentialStore::OpenAICompatible` | `OPENAI_API_KEY` |
+
+Any other id can be stored too; it has no environment variable.
 
 ---
 
 ## Translations
 
-The library's own texts (settings window buttons, Agents tab, interview cards, speech bubbles, permission prompts) come translated. German is built in. The translations are compiled into the library, and when the `QCoreApplication` is constructed the library installs the one for `QLocale()` by itself: an application has nothing to load or deploy. With the system in German, the settings window shows **Anwenden**, **Anwenden und schließen**, **Abbrechen**. Its buttons are always in that order: Apply, Apply and close, Cancel.
+The library's own texts (settings window, chat dock, Agents tab, interview cards, speech bubbles, permission prompts) come translated. German is built in. The translations are compiled into the library, and when the `QCoreApplication` is constructed the library installs the one for `QLocale()` by itself: an application has nothing to load or deploy. With the system in German, the settings window shows **Anwenden**, **Anwenden und schließen**, **Abbrechen**. Its buttons are always in that order: Apply, Apply and close, Cancel.
 
 | Function | Description |
 |---|---|
@@ -853,8 +919,11 @@ using PricingResolver = std::function<ModelPricing(const QString& model)>;
 | `clearCustomPricing()` | Drop injected + loaded entries (built-in fallback stays) |
 | `loadLiteLlmJson(QJsonObject)` | Load a LiteLLM-format object (`input_cost_per_token` per single token); also usable for own files in that format. Returns models loaded |
 | `fetchOnlinePricing(url = defaultLiteLlmUrl(), maxCacheAgeDays = 7)` | Async fetch of the LiteLLM community JSON. Disk cache is loaded immediately; network hit only when the cache is missing/stale. Failure keeps previous data |
+| `setAutoFetch(bool)` / `autoFetch()` | Whether a `Client` calls `fetchOnlinePricing()` by itself (default `true`, once per process). Set `false` before creating any `Client` to keep local/offline setups (e.g. Ollama) off the network; manual `fetchOnlinePricing()` still works |
+| `autoFetchOnce()` | What `Client` calls on connect: fetches once per process, only while `autoFetch()` is true; a call while it is off doesn't use up the once |
+| `fetchRequestCount()` | Number of `fetchOnlinePricing()` calls so far (automatic or manual) |
 | `static defaultLiteLlmUrl()` | `https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json` |
-| `cacheFilePath()` | On-disk cache location (`GenericDataLocation/QtLLM/litellm_pricing.json`) |
+| `cacheFilePath()` | On-disk cache location (`dataDirectory() + "/litellm_pricing.json"`, see [Data directory](#data-directory)) |
 
 | Signal | When emitted |
 |---|---|
@@ -884,7 +953,7 @@ All instances in a process share one in-memory store per file: the file is parse
 
 | Member | Description |
 |---|---|
-| `setFilePath(QString)` | Override the default storage location |
+| `setFilePath(QString)` | Override the default storage location (`dataDirectory() + "/usage_history.jsonl"`, see [Data directory](#data-directory)) |
 | `append(UsageSample)` | Add a sample (done automatically by `Client`) |
 | `samples()` | All recorded samples |
 | `samplesInRange(qint64 fromMs, qint64 toMs)` | Samples with a timestamp in `[fromMs, toMs]`, both inclusive |
@@ -973,6 +1042,14 @@ client.registerAsyncTool(tool, [](const QJsonObject& input, QtLLM::ToolCompletio
 client.registerBackgroundTool(tool, [](const QJsonObject& input) {   // runs on a worker thread
     return QtLLM::toolOk({{"result", crunch(input)}});
 });
+client.registerBackgroundTool(tool, [](const QJsonObject& input, const std::function<bool()>& isCancelled) {
+    for (const QString& file : files(input)) {
+        if (isCancelled())          // timed out, or the client is going away
+            return QtLLM::toolError("cancelled");
+        process(file);
+    }
+    return QtLLM::toolOk();
+});
 ```
 
 | | |
@@ -980,6 +1057,8 @@ client.registerBackgroundTool(tool, [](const QJsonObject& input) {   // runs on 
 | `ToolCompletion::finish(result)` | Reports the result; any thread; only the first call counts |
 | `ToolCompletion::progress(text)` | Status line while working (`Client::toolProgress`) |
 | `ToolCompletion::isFinished()` | True once answered or timed out |
+| `registerBackgroundTool(tool, CancellableToolHandler)` | The handler also gets `isCancelled()`: true once the call timed out or the client is being destroyed |
+| `setBackgroundToolShutdownTimeout(ms)` / `backgroundToolShutdownTimeout()` | Background handlers run on a thread pool of the client's own. The destructor sets `isCancelled()` and waits this long for them (default 3000 ms; negative = as long as it takes); a handler still running then is left to finish on its own, its result discarded. The GUI thread is blocked meanwhile: a handler must honour `isCancelled()` and must not wait for the GUI thread (`BlockingQueuedConnection`, a reply from a widget), or it holds the destructor for the whole timeout |
 | `Tool::setTimeoutMs(int)` | Default 5 minutes; a tool that has not answered is reported to the model as timed out |
 
 The turn waits for every call of a round and sends the results in the order of the calls. A result that arrives after `cancelRequest()` is ignored.
@@ -1156,6 +1235,9 @@ The speech bubbles and tours of one window, addressed by id. One per window, cre
 | `static forWindow(QWidget*)` | The manager of the window containing the widget |
 | `showBubble(UiAnchor target, text, title = {}, int number = 0, Placement = Auto)` | A bubble pointing at the widget (a `QWidget*` converts) or an item in it; `number > 0` shows a numbered badge. Returns the id, empty when the target is not in this window |
 | `showBubble(QPoint windowPoint, text, ...)` | The same, pointing at a fixed point in window coordinates |
+| `showBubble(QAbstractItemView* view, QModelIndex index, text, ...)` | On a model item (`UiAnchor::fromIndex`), no scripting needed: follows it through scrolling, expanding / collapsing, inserts, moves and sorting; hidden while out of view; closed when the item is removed, the model reset or the view given another model. Empty id for an invalid index or one of another model |
+| `showBubble(QWidget* viewport, std::function<std::optional<QRect>()> anchorRect, text, ...)` | On a rect the application computes in `viewport`'s coordinates (`UiAnchor::fromProvider`). Asked again when a scroll area around `viewport` scrolls, or it is moved, resized, shown or hidden; `std::nullopt` hides the bubble but keeps it |
+| `updateAnchors()` | Place every bubble anew, e.g. after a provider's rect changed for another reason |
 | `closeBubble(id)` | Close one bubble |
 | `clear()` | Close every bubble and tour, and forget which ones the user closed |
 | `bubbleIds()` / `bubble(id)` | The ids; the `SpeechBubble` for an id |
@@ -1205,6 +1287,16 @@ What overlay items and bubbles attach to (`UiAnchor.h`, in `QtLLM.h`). A `QWidge
 QtLLM::UiAnchor cell(table, QJsonObject{{"row", 4}, {"column", 1}});
 cell.follow = QtLLM::UiAnchor::Follow::Item;      // stays on the row when the table is sorted
 QtLLM::BubbleManager::forWindow(table)->showBubble(cell, "This price is outdated.");
+
+// Without scripting: a model item, or any rect the application computes.
+manager->showBubble(treeView, model->index(30, 0), "Check this row.");
+manager->showBubble(editor->viewport(), [editor]() -> std::optional<QRect> {
+    const QTextBlock line = editor->document()->findBlockByNumber(41);
+    if (!line.isVisible())
+        return std::nullopt;
+    return editor->cursorRect(QTextCursor(line));
+}, "This line.");
+overlay->highlight(QtLLM::UiAnchor::fromIndex(treeView, model->index(30, 0)));
 ```
 
 | `ref` | Points at |
@@ -1216,9 +1308,12 @@ QtLLM::BubbleManager::forWindow(table)->showBubble(cell, "This price is outdated
 | Member | Description |
 |---|---|
 | `widget`, `ref`, `clip` (true), `follow` (`Position`) | The widget, what in it, cut the drawing at the views around it, stay on the item through sorting and filtering (`Item`) |
+| `provider` | `std::function<std::optional<QRect>()>`; when set it replaces `ref`: the anchor in the widget's coordinates, asked on every `place()`, `std::nullopt` = hidden. Cut at the widget and the views around it. No JSON form |
+| `static fromProvider(QWidget* viewport, provider)` | An anchor on a computed rect, e.g. a text line or a custom view's cell. Watched for scrolling of every scroll area around `viewport`; anything else that moves the rect: call `place()` again (`BubbleManager::updateAnchors()`, `GuideOverlay::update()`) |
+| `static fromIndex(QAbstractItemView* view, QModelIndex index)` | A model item, without scripting: a provider on `view->visualRect(index)` in the viewport, following a `QPersistentModelIndex` (`follow = Item`). `Hidden` while collapsed, filtered out or scrolled away; `Gone` once the item is removed, the model reset or the view given another model (`setModel`) |
 | `setFromJson(json, QString* error)` / `toJson()` | The JSON form: the ref keys plus `"clip"` and `"follow": "position" | "item"`. Without scripting, item refs are refused |
 | `place(QWidget* root)` | `UiAnchorPlace{state, rect, clip}` in root coordinates. `Shown`: `rect` is the item (not cut), `clip` what the views leave (a whole widget: its parents; an item: its viewport). `Hidden`: scrolled away, collapsed, filtered out, hidden. `Gone`: the widget was destroyed, or the followed item removed |
-| `UiAnchorWatcher(root)`: `watch(anchor)`, `clear()`, signal `changed()` | When to call `place()` again, without polling: moves, resizes, shows, hides, deletion; with scripting also repaints of an item's view (scrolling, sorting) |
+| `UiAnchorWatcher(root)`: `watch(anchor)`, `clear()`, signal `changed()` | When to call `place()` again, without polling: moves, resizes, shows, hides, deletion; with scripting also repaints of an item's view (scrolling, sorting); for provider anchors scroll bar changes of the scroll areas around the widget, `QTreeView` expand / collapse and, for `fromIndex`, the model's row / column / layout / reset signals and a new model on the view; each scroll bar, tree and model is connected once per watcher |
 
 ---
 
@@ -1352,11 +1447,13 @@ scripting->registerMethod(read, [this](const QJsonObject& args) -> QJsonValue {
 |---|---|
 | Tools for the model | `run_script(code \| name, args, dry_run, background)`, `script_api(query)`, `script_status(run_id)`, `stop_script(run_id)`; with a library `list_scripts`, `read_script`, `save_script` |
 | Methods | `registerMethod`, `registerAsyncMethod`, `unregisterMethod`; `exposeTool` / `exposeToolGroup` / `exposeAllTools` make tools callable as `tools.<name>({...})` |
-| Built in | `log`, `progress`, `sleep`, `pause`, `args`; `llm.ask` / `llm.choose` after `setLlmConfigProvider` |
+| Built in | `log` (also `__log`, which a script variable named `log` cannot hide; `script_api` tells the model), `progress`, `sleep`, `pause`, `args`; `llm.ask` / `llm.choose` after `setLlmConfigProvider` |
 | Definition | `apiDefinition(query)`: the enabled methods as TypeScript declarations, for the model and for the editor |
 | Before a script runs | `check(code)`: syntax, and that every method it names exists and is enabled. Errors carry the line |
 | Running | `run(code, options, callback)` returns a `RunId` (0: did not start); several runs at once; `stop(id)`, `stopAll()`, `isRunning(id)`, `activeRuns()`; `RunOptions::dryRun` records changing calls instead of making them |
-| Limits | `setLimits({timeoutMs, maxCalls, maxLogLines})`, `ScriptMethod::setMaxCallsPerRun`, `setLlmCallLimit` |
+| Ending | The destructor stops every run and waits `setShutdownTimeout(ms)` for them (default 3000; negative = as long as it takes); a run still going is let go of. `abandon()` does that at once: every run ends with phase `cancelled`, nothing is waited for |
+| Asynchronous methods | `ScriptCompletion::isCancelled()`: the run that called was stopped, nobody waits for the answer. `ScriptCompletion::fail(message, details)` puts `details` on the Error the script catches. A failing exposed tool's `reason` and `code` arrive that way: `catch (e) { if (e.reason === "rate_limited") ... }` |
+| Limits | `setLimits({timeoutMs, maxCalls, maxLogLines, maxConcurrentRuns, maxQueuedEvents, maxMemoryMb})`, `ScriptMethod::setMaxCallsPerRun`, `setLlmCallLimit`. `maxMemoryMb` (default 0 = off) is best effort: the growth of the whole process since the run started, checked every 50 ms (Windows and Linux); beyond it the run ends with phase `limit` |
 | Approval | `setApprovalRequired(ScriptKind, bool)` per kind (`NewReading`, `NewChanging`, `SavedReading`, `SavedChanging`, `DryRun`), `setApproval(Never \| ChangingScripts \| Always)` for all, `setApprovalHandler`; the dialog is installed by default, `QtLLM::useApprovalDialog(scripting, parent)` gives it a parent |
 | Debugger | `RunOptions::debug` and `statements`, `stepStatement()`, `stepRun()` (to the next call), `continueRun()`, `setBreakpoints()`, signals `runPaused(line, method, arguments, variables)`, `runCallFinished` |
 | Saved scripts | `QtLLM::ScriptLibrary`: `setDirectory`, `addReadOnlyDirectory`, `scripts()`, `save`, `remove` |

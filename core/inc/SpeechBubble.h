@@ -13,8 +13,10 @@
 #include <QStringList>
 #include <QWidget>
 
+class QAbstractItemView;
 class QHBoxLayout;
 class QLabel;
+class QModelIndex;
 class QPainterPath;
 class QPushButton;
 class QToolButton;
@@ -154,6 +156,18 @@ public:
                        int number = 0, SpeechBubble::Placement placement = SpeechBubble::Placement::Auto);
     QString showBubble(const QPoint& windowPoint, const QString& text, const QString& title = QString(),
                        int number = 0, SpeechBubble::Placement placement = SpeechBubble::Placement::Auto);
+    // On a model item of view (UiAnchor::fromIndex): follows it while scrolling,
+    // expanding and sorting, hidden while out of view, closed once it is removed.
+    QString showBubble(QAbstractItemView* view, const QModelIndex& index, const QString& text,
+                       const QString& title = QString(), int number = 0,
+                       SpeechBubble::Placement placement = SpeechBubble::Placement::Auto);
+    // On a rect the application computes in viewport's coordinates
+    // (UiAnchor::fromProvider); std::nullopt hides the bubble but keeps it.
+    QString showBubble(QWidget* viewport, std::function<std::optional<QRect>()> anchorRect, const QString& text,
+                       const QString& title = QString(), int number = 0,
+                       SpeechBubble::Placement placement = SpeechBubble::Placement::Auto);
+    // Places every bubble anew; for provider rects that changed without a scroll, resize or move.
+    void updateAnchors();
     bool closeBubble(const QString& id);
     // Closes every bubble and tour and forgets which ones the user closed.
     void clear();
