@@ -99,7 +99,7 @@ explicit Client(Provider provider,
 | `setProvider(Provider, url, apiKey)` / `provider()` | Switch backend at runtime. Starts a new conversation; tools, model and system prompt are kept |
 | `setApiKey(QString)` / `setEndpointUrl(QString)` | Change credentials without touching the conversation |
 | `setAccessTokenProvider(AccessTokenProvider)` | Send the user's bearer token (`Authorization: Bearer ...`) instead of the API key, for a gateway behind an OAuth2 proxy. Asked before every request; an empty token fails the request with "Not signed in". Claude and OpenAI providers; survives `setProvider()`. See [OAuth2Session](#qtllmoauth2session) |
-| `setSystemPrompt(QString)` | Prepended to every request. Omitted when empty. May be changed mid-conversation — history is kept, takes effect from the next request (invalidates the prompt-cache prefix) |
+| `setSystemPrompt(QString)` | Sent as the system prompt; omitted when empty. May be changed mid-conversation — history is kept and `system` stays as the conversation opened (prompt cache and thinking blocks stay valid): the next user message carries the full new prompt in a `<system-prompt-update>` block saying it replaces the earlier one. Raw history (`conversationMessages()`, `exportConversation()`) keeps that block, `conversationHistory()` hides it. An empty conversation (first turn, `clearConversation()`, provider switch) sends the prompt as `system` again. Claude Code: rewritten for every run |
 
 ### Tool registration
 
@@ -640,7 +640,7 @@ The `ask_user_question` tool: lets the model interview the user through an inter
 | `static parameterSchema()` | Raw JSON Schema (questions 1–4, options 2–4, `multiSelect`, `allowCustom`) |
 | `static registerOn(Client*, ChatDockWidget*)` | Register on the client, wired to the chat. If the chat is destroyed while a question is pending, the tool returns an error result |
 
-An asynchronous tool (`Client::registerAsyncTool`): the card is added with `addInterviewWidget()`, no nested event loop runs, and the tool call ends when the user submits or skips. When the call is dropped (`Client::cancelRequest()` of its turn, timeout after 24 hours, client destroyed) the open card is removed (`ChatDockWidget::removeInterviewWidget()`). The chat's "Thinking..." line is hidden while the card waits.
+An asynchronous tool (`Client::registerAsyncTool`): the card is added with `addInterviewWidget()`, no nested event loop runs, and the tool call ends when the user submits or skips. When the call is dropped (`Client::cancelRequest()` of its turn, timeout after 24 hours, client destroyed) the open card is removed (`ChatDockWidget::removeInterviewWidget()`); a cancelled turn delivers no result, the timeout the usual timeout error. A card destroyed with the chat before an answer ends the call as `{"status":"cancelled"}`. The chat's "Thinking..." line is hidden while the card waits.
 
 ---
 
@@ -1410,7 +1410,7 @@ tools->setApplyImmediately(true);     // or call tools->apply() from your OK but
 
 ### Tools on demand
 
-A deferred tool is not sent with every request. The model gets two small tools instead - `find_tools(query)` (name, description and parameters of matching tools) and `call_tool(name, arguments)` - and the call runs through the same input check, consent hook and result cap as a direct one. The tool list of the request never changes during a conversation, so the prompt cache keeps working. Defer large groups that are needed now and then; keep what most conversations need listed.
+A deferred tool is not sent with every request. The model gets two small tools instead - `find_tools(query)` (name, description and parameters of matching tools) and `call_tool(name, arguments)` - and the call runs through the same input check, consent hook and result cap as a direct one. The tool list of the request never changes during a conversation, so the prompt cache keeps working. Defer large groups that are needed now and then; keep what most conversations need listed. `find_tools` matches the query by keywords against name, title, group and description: word forms meet ("removing" finds "remove"), filler words are ignored, and a short list of common synonyms applies (delete/remove, image/picture, chart/graph, color/colour, url/website, cancel/stop, ...). Name a tool's purpose in its description with the words users have for it.
 
 ---
 
@@ -1424,7 +1424,7 @@ help->addTopic("export-pdf", "Exporting a document as PDF", text, {"save as pdf"
 help->addTopicsFromDirectory(":/help");    // every *.md / *.txt; first line = title
 ```
 
-Registers `app_help_search(query)` and `app_help_read(id, offset)` while there is at least one topic. `setEnabled(false)` withdraws them.
+Registers `app_help_search(query)` and `app_help_read(id, offset)` while there is at least one topic. `setEnabled(false)` withdraws them. The search matches like `find_tools` (word forms, filler words, common synonyms); words the texts lack go into a topic's `keywords`.
 
 | Method | Description |
 |---|---|

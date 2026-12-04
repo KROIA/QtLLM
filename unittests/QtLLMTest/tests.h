@@ -34,6 +34,8 @@
 #include "tests/TST_CredentialStore.h"
 #include "tests/TST_Translations.h"
 #include "tests/TST_TurnState.h"
+#include "tests/TST_ToolSearch.h"
+#include "tests/TST_SystemPromptUpdate.h"
 #if QTLLM_HAS_SCRIPTING
 #include "tests/TST_Scripting.h"
 #include "tests/TST_ScriptsWidget.h"

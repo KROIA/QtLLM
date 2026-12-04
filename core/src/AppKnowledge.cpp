@@ -1,5 +1,6 @@
 #include "AppKnowledge.h"
 #include "Client.h"
+#include "KeywordSearch.h"
 #include "Tool.h"
 #include "ToolResult.h"
 
@@ -7,7 +8,6 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
-#include <QRegularExpression>
 #include <QSet>
 #include <algorithm>
 
@@ -165,26 +165,27 @@ void AppKnowledge::syncTools()
 
 QJsonObject AppKnowledge::search(const QJsonObject& args) const
 {
-    const QStringList words = args.value("query").toString().toLower()
-        .split(QRegularExpression(QStringLiteral("\\W+")), Qt::SkipEmptyParts);
+    const QList<QStringList> words = KeywordSearch::query(args.value("query").toString());
 
     struct Match { int score; const Topic* topic; int at; };
     QList<Match> matches;
     for (const Topic& topic : m_topics) {
-        const QString head = (topic.title + QLatin1Char(' ') + topic.id + QLatin1Char(' ')
-                              + topic.keywords.join(QLatin1Char(' '))).toLower();
-        const QString body = topic.text.toLower();
+        const QList<KeywordSearch::Word> head = KeywordSearch::words(
+            topic.title + QLatin1Char(' ') + topic.id + QLatin1Char(' ') + topic.keywords.join(QLatin1Char(' ')));
+        const QList<KeywordSearch::Word> body = KeywordSearch::words(topic.text);
         int score = words.isEmpty() ? 1 : 0;
-        int at = 0;
-        for (const QString& word : words) {
-            const int position = body.indexOf(word);
-            if (head.contains(word))
+        int at = -1;
+        for (const QStringList& word : words) {
+            const int position = KeywordSearch::indexOf(body, word);
+            if (KeywordSearch::indexOf(head, word) >= 0)
                 score += 3;
             else if (position >= 0)
                 score += 1;
-            if (position >= 0 && at == 0)
+            // The excerpt starts near the first word found in the text.
+            if (at < 0)
                 at = position;
         }
+        at = qMax(0, at);
         if (score > 0)
             matches.append({score, &topic, at});
     }
@@ -195,8 +196,8 @@ QJsonObject AppKnowledge::search(const QJsonObject& args) const
     std::stable_sort(matches.begin(), matches.end(),
                      [](const Match& a, const Match& b) { return a.score > b.score; });
     QJsonArray topics;
-    // ponytail: keyword scoring. Fine for a few hundred topics; beyond that,
-    // or for questions phrased unlike the texts, an embedding index is the upgrade.
+    // ponytail: keyword scoring (KeywordSearch.h). Fine for a few hundred
+    // topics; see there for the measured rate and the upgrade.
     const int limit = words.isEmpty() ? 100 : 8;
     for (int i = 0; i < matches.size() && i < limit; ++i) {
         const Topic& topic = *matches[i].topic;

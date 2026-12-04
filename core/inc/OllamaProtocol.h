@@ -105,7 +105,7 @@ private:
     QUrl                       m_url;
     QString                    m_model;
     int                        m_maxTokens;
-    QString                    m_systemPrompt;
+    QString                    m_desiredSystemPrompt;   // the latest setSystemPrompt()
     QList<QJsonObject>         m_toolSchemas;
     QMap<QString, ToolCallHandler> m_toolHandlers;
     QJsonArray                 m_history;

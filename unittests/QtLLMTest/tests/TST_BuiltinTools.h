@@ -12,7 +12,9 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QDir>
+#include <QEvent>
 #include <QFile>
+#include <QJsonArray>
 #include <QMessageBox>
 #include <QPointer>
 #include <QThread>
@@ -42,6 +44,7 @@ public:
         ADD_TEST(TST_BuiltinTools::testConsentDeclineKeepsResult);
         ADD_TEST(TST_BuiltinTools::testCancelClosesDialog);
         ADD_TEST(TST_BuiltinTools::testDialogParentDeletedFinishesCall);
+        ADD_TEST(TST_BuiltinTools::testCancelWithQueuedConsentShowsNoSecondBox);
         // Last: allows file writes for the rest of the process.
         ADD_TEST(TST_BuiltinTools::testConsentBoxesQueueBehindOne);
 #endif
@@ -383,6 +386,52 @@ private:
         TEST_COMPARE(question["status"].toString(), QString("cancelled"));
         TEST_COMPARE(listing["status"].toString(), QString("error"));
         TEST_COMPARE(listing["reason"].toString(), QString("consent_denied"));
+    }
+
+    // Cancelling a turn with one consent box open and two calls queued behind
+    // it closes the box; no box is shown for the queued calls.
+    TEST_FUNCTION(testCancelWithQueuedConsentShowsNoSecondBox)
+    {
+        TEST_START;
+
+        struct ShowCounter : QObject
+        {
+            int shown = 0;
+            bool eventFilter(QObject* watched, QEvent* event) override
+            {
+                if (event->type() == QEvent::Show && qobject_cast<QMessageBox*>(watched))
+                    ++shown;
+                return false;
+            }
+        } counter;
+        qApp->installEventFilter(&counter);
+
+        FakeApi api;
+        QJsonArray calls;
+        for (int i = 0; i < 3; ++i)
+            calls.append(QJsonObject{{"type", "tool_use"}, {"id", QString("c%1").arg(i)},
+                                     {"name", "list_directory"},
+                                     {"input", QJsonObject{{"path", QDir::tempPath()}}}});
+        api.replies.enqueue(FakeApi::reply("tool_use", calls));
+        api.replies.enqueue(FakeApi::textReply("unused"));
+
+        QtLLM::Client client("key", api.url());
+        QtLLM::BuiltinTools::registerTool(&client, QtLLM::BuiltinTool::ListDirectory);
+        rejectMessageBoxLater(&client);
+
+        client.sendPrompt("go");
+        const bool opened = spinUntil([]() { return visibleTopLevel<QMessageBox>() != nullptr; });
+        spinUntil([]() { return false; }, 100);        // room for a wrong second box
+        const int shownBeforeCancel = counter.shown;
+        client.cancelRequest();
+        spinUntil([]() { return false; }, 200);        // the queue moves on from the event loop
+        qApp->removeEventFilter(&counter);
+
+        TEST_ASSERT(opened);
+        TEST_COMPARE(shownBeforeCancel, 1);            // one box, two calls waiting
+        TEST_COMPARE(counter.shown, 1);                // none for the dropped calls
+        TEST_ASSERT(visibleTopLevel<QMessageBox>() == nullptr);
+        TEST_COMPARE(api.messageRequests, 1);
     }
 
     // Parallel filesystem calls ask one after another: one box at a time, and

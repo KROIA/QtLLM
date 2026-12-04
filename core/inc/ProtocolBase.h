@@ -105,6 +105,21 @@ public:
     // Fetch the list of available models from the provider asynchronously.
     virtual void fetchModels() = 0;
 
+    // A system prompt changed mid-conversation is not written into `system`
+    // (that would invalidate the cached prefix and, on Claude, thinking
+    // blocks); the next user message carries it in this form instead.
+    static QString systemPromptUpdateText(const QString& prompt);
+    static bool    startsWithSystemPromptUpdate(const QString& text);
+    // `text` without a leading update and the blank line after it, and
+    // without the space escapeSystemPromptUpdateTag() added.
+    static QString withoutSystemPromptUpdate(const QString& text);
+    // User text that itself starts like an update gets a leading space, so
+    // only updates the protocol inserted start with the tag.
+    static QString escapeSystemPromptUpdateTag(const QString& text);
+    // The prompt actually sent as `system` - the one the conversation opened
+    // with, not a later setSystemPrompt() that travels as an update.
+    QString wireSystemPrompt() const { return m_systemPrompt; }
+
 signals:
     // Emitted when fetchModels() completes. An empty list is either a failed
     // fetch (modelsFetchFailed() came just before) or a reachable server that
@@ -133,6 +148,19 @@ signals:
     void statsReady(const QtLLM::UsageStats& stats);
 
 protected:
+    // For startNewTurn(), before the user message is appended. An empty
+    // history makes `wire` (the prompt sent as `system`) `desired` and nothing
+    // is due. Otherwise returns the update the new message must carry, or an
+    // empty string when the last update in the history (none: `wire`) already
+    // is `desired`. Computed from the history, so cancel, rollback and
+    // compaction need no bookkeeping.
+    static QString dueSystemPromptUpdate(const QJsonArray& history, const QString& desired,
+                                         QString& wire);
+    // Prefixes the message's text (string content, or its first text part)
+    // with `prefix` and a blank line - the Ollama / OpenAI form of an update.
+    static void prefixUserText(QJsonObject& message, const QString& prefix);
+
+    QString m_systemPrompt;   // see wireSystemPrompt()
     Effort m_effort = Effort::Default;
     bool   m_streamingEnabled = true;
     bool   m_reasoningSummaries = false;

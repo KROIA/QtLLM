@@ -62,7 +62,9 @@ void OpenAiProtocol::setMaxTokens(int maxTokens)
 
 void OpenAiProtocol::setSystemPrompt(const QString& systemPrompt)
 {
-    m_systemPrompt = systemPrompt;
+    m_desiredSystemPrompt = systemPrompt;
+    if (m_history.isEmpty())
+        m_systemPrompt = systemPrompt;
 }
 
 void OpenAiProtocol::setApiKey(const QString& apiKey)
@@ -99,8 +101,9 @@ void OpenAiProtocol::beginTurn(const QString& userMessage)
     beginTurn(userMessage, QJsonArray());
 }
 
-void OpenAiProtocol::beginTurn(const QString& userMessage, const QJsonArray& images)
+void OpenAiProtocol::beginTurn(const QString& prompt, const QJsonArray& images)
 {
+    const QString userMessage = escapeSystemPromptUpdateTag(prompt);
     QJsonObject msg{{"role", "user"}};
     if (images.isEmpty() || !m_visionSupported) {
         msg["content"] = userMessage;
@@ -129,7 +132,12 @@ void OpenAiProtocol::startNewTurn(const QJsonObject& userMessage)
     m_turnTimerStarted     = false;
     m_historyLenBeforeTurn = m_history.size();
 
-    m_history.append(userMessage);
+    // Not a system message: many templates reject or drop one after the first.
+    QJsonObject message = userMessage;
+    const QString update = dueSystemPromptUpdate(m_history, m_desiredSystemPrompt, m_systemPrompt);
+    if (!update.isEmpty())
+        prefixUserText(message, update);
+    m_history.append(message);
     sendRequest();
 }
 
@@ -665,6 +673,7 @@ void OpenAiProtocol::onTransportError(const QString& message)
 void OpenAiProtocol::clearHistory()
 {
     m_history = QJsonArray();
+    m_systemPrompt = m_desiredSystemPrompt;
 }
 
 void OpenAiProtocol::replaceHistory(const QJsonArray& messages)

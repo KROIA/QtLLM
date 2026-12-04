@@ -24,7 +24,6 @@ ClaudeProtocol::ClaudeProtocol(const QString& apiKey,
     // Only a cap, not a target. 1024 truncated ordinary tool calls mid-JSON and
     // left thinking models no room to answer at all.
     , m_maxTokens(16000)
-    , m_systemPrompt()
     , m_toolSchemas()
     , m_toolHandlers()
     , m_history()
@@ -64,7 +63,9 @@ void ClaudeProtocol::setMaxTokens(int maxTokens)
 
 void ClaudeProtocol::setSystemPrompt(const QString& systemPrompt)
 {
-    m_systemPrompt = systemPrompt;
+    m_desiredSystemPrompt = systemPrompt;
+    if (m_history.isEmpty())
+        m_systemPrompt = systemPrompt;
 }
 
 void ClaudeProtocol::setApiKey(const QString& apiKey)
@@ -110,8 +111,9 @@ void ClaudeProtocol::beginTurn(const QString& userMessage)
     beginTurn(userMessage, QJsonArray());
 }
 
-void ClaudeProtocol::beginTurn(const QString& userMessage, const QJsonArray& images)
+void ClaudeProtocol::beginTurn(const QString& prompt, const QJsonArray& images)
 {
+    const QString userMessage = escapeSystemPromptUpdateTag(prompt);
     QJsonObject msg;
     msg["role"] = "user";
     if (images.isEmpty()) {
@@ -153,7 +155,23 @@ void ClaudeProtocol::startNewTurn(const QJsonObject& userMessage)
     m_turnTimerStarted            = false;
     m_historyLenBeforeTurn        = m_history.size();
 
-    m_history.append(userMessage);
+    const QString update = dueSystemPromptUpdate(m_history, m_desiredSystemPrompt, m_systemPrompt);
+    if (update.isEmpty()) {
+        m_history.append(userMessage);
+    } else {
+        // A text block of its own: everything before it stays byte-identical,
+        // so the prompt cache hits and thinking blocks stay valid.
+        QJsonObject message = userMessage;
+        const QJsonValue content = message["content"];
+        QJsonArray blocks;
+        if (content.isArray())
+            blocks = content.toArray();
+        else if (!content.toString().isEmpty())
+            blocks.append(QJsonObject{{"type", "text"}, {"text", content.toString()}});
+        blocks.prepend(QJsonObject{{"type", "text"}, {"text", update}});
+        message["content"] = blocks;
+        m_history.append(message);
+    }
     sendRequest();
 }
 
@@ -381,6 +399,7 @@ bool ClaudeProtocol::cancelTurn()
 void ClaudeProtocol::clearHistory()
 {
     m_history = QJsonArray();
+    m_systemPrompt = m_desiredSystemPrompt;
 }
 
 void ClaudeProtocol::replaceHistory(const QJsonArray& messages)

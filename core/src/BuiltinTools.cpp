@@ -389,6 +389,20 @@ bool& sessionAllowed(FsAccess access)
     return access == FsAccess::Write ? s_sessionAllowWrite : s_sessionAllowRead;
 }
 
+void showNextConsent(FsAccess access);
+
+// After a box closed: the next one opens from the event loop, not at once. A
+// cancelled turn or ~Client drops the queued calls right after the open one;
+// by then they are skipped instead of flashing a box each. Until then the
+// kind counts as busy, so new calls queue.
+void showNextConsentLater(FsAccess access)
+{
+    QTimer::singleShot(0, qApp, [access]() {
+        s_consentBoxOpen[int(access)] = false;
+        showNextConsent(access);
+    });
+}
+
 // Opens the consent box for the next queued call that still waits, running
 // the ones the session already allows.
 void showNextConsent(FsAccess access)
@@ -423,7 +437,6 @@ void showNextConsent(FsAccess access)
         QObject::connect(box, &QDialog::finished, box,
                          [box, remember, access, request, declined, answered](int) {
             *answered = true;
-            s_consentBoxOpen[int(access)] = false;
             // The call was dropped meanwhile (cancel, timeout): no file access then.
             if (!request.done.isFinished()) {
                 if (box->standardButton(box->clickedButton()) != QMessageBox::Yes) {
@@ -434,18 +447,12 @@ void showNextConsent(FsAccess access)
                     request.done.finish(request.work());
                 }
             }
-            showNextConsent(access);
+            showNextConsentLater(access);
         });
-        // Destroyed without finished(): its parent was deleted. The next box
-        // opens later, not under a parent that is being torn down.
+        // Destroyed without finished(): its parent was deleted.
         QObject::connect(box, &QObject::destroyed, [access, answered]() {
-            if (*answered)
-                return;
-            s_consentBoxOpen[int(access)] = false;
-            QTimer::singleShot(0, qApp, [access]() {
-                if (!s_consentBoxOpen[int(access)])
-                    showNextConsent(access);
-            });
+            if (!*answered)
+                showNextConsentLater(access);
         });
         openForTool(box, request.done, declined);
         return;

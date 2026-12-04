@@ -105,7 +105,6 @@ private:
     void        startToolCall(QTcpSocket* socket, const QJsonObject& request);
 
     QString                    m_model;
-    QString                    m_systemPrompt;
     QList<QJsonObject>         m_toolSchemas;
     QMap<QString, ToolCallHandler> m_toolHandlers;
     QJsonArray                 m_history;       // simplified user/assistant text turns

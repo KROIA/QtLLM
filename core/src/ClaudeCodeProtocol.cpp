@@ -272,7 +272,9 @@ void ClaudeCodeProtocol::startNewTurn(const QString& userMessage)
     m_historyLenBeforeTurn = m_history.size();
     m_turnTimer.start();
 
-    m_history.append(QJsonObject{{"role", "user"}, {"content", userMessage}});
+    // Escaped only in the history: Client strips a leading update from it.
+    m_history.append(QJsonObject{{"role", "user"},
+                                 {"content", escapeSystemPromptUpdateTag(userMessage)}});
     emit requestStarted();
 
     const QString exe = findExecutable();

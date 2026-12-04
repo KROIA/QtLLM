@@ -18,8 +18,10 @@ class ChatDockWidget;
 //   QtLLM::InterviewTool::registerOn(&client, chatDock);
 //
 // Registered as an asynchronous tool (Client::registerAsyncTool): no nested
-// event loop while waiting. Client::cancelRequest() removes the open card
-// and the call ends as {"status":"cancelled"}.
+// event loop while waiting. A dropped call removes the open card: the turn
+// was cancelled (no result goes to the model), the 24 h timeout passed (the
+// usual timeout error) or the client was destroyed. A card destroyed with the
+// chat before an answer ends the call as {"status":"cancelled"}.
 class QT_LLM_API InterviewTool
 {
 public:

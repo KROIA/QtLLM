@@ -176,7 +176,9 @@ public:
     static bool modelMatches(const QString& model, const QStringList& patterns);
     // Caps response length; maps to num_predict for Ollama.
     void setMaxTokens(int maxTokens);
-    // Injected as first message each request; empty = omitted.
+    // Sent as the system prompt; empty = omitted. Changed mid-conversation,
+    // `system` stays as sent and the next user message carries the new prompt
+    // in a <system-prompt-update> block (keeps the prompt cache valid).
     void setSystemPrompt(const QString& systemPrompt);
 
     // Change the API key / endpoint after construction (e.g. applying a

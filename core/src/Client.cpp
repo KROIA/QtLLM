@@ -8,6 +8,7 @@
 #include "ToolResult.h"
 #include "UsageSample.h"
 #include "Pricing.h"
+#include "KeywordSearch.h"
 #include <QJsonObject>
 #include <QJsonDocument>
 #include <QDateTime>
@@ -101,6 +102,9 @@ QJsonArray simplifiedHistory(const QJsonArray& messages)
                     text += block.toObject()["text"].toString();
             }
         }
+        // A system prompt update the protocol put in front is not the user's text.
+        if (role == QLatin1String("user"))
+            text = ProtocolBase::withoutSystemPromptUpdate(text);
         if (!text.isEmpty())
             simple.append(QJsonObject{{"role", role}, {"content", text}});
     }
@@ -1101,8 +1105,7 @@ void Client::addDeferredToolAccess(QList<QJsonObject>& schemas,
 
 QJsonObject Client::findDeferredTools(const QJsonObject& input) const
 {
-    const QStringList words = input.value("query").toString().toLower()
-        .split(QRegularExpression(QStringLiteral("[^a-z0-9_]+")), Qt::SkipEmptyParts);
+    const QList<QStringList> words = KeywordSearch::query(input.value("query").toString());
 
     struct Match { int score; const RegisteredTool* tool; };
     QList<Match> matches;
@@ -1117,12 +1120,12 @@ QJsonObject Client::findDeferredTools(const QJsonObject& input) const
             summary.truncate(sentenceEnd + 1);
         catalog.append(QJsonObject{{"name", rt.tool.name()}, {"summary", summary.left(160)}});
 
-        const QString name = rt.tool.name().toLower();
-        const QString text = (rt.tool.title() + QLatin1Char(' ') + rt.tool.group() + QLatin1Char(' ')
-                              + rt.tool.description()).toLower();
+        const QList<KeywordSearch::Word> name = KeywordSearch::words(rt.tool.name());
+        const QList<KeywordSearch::Word> text = KeywordSearch::words(
+            rt.tool.title() + QLatin1Char(' ') + rt.tool.group() + QLatin1Char(' ') + rt.tool.description());
         int score = 0;
-        for (const QString& word : words)
-            score += name.contains(word) ? 3 : (text.contains(word) ? 1 : 0);
+        for (const QStringList& word : words)
+            score += KeywordSearch::indexOf(name, word) >= 0 ? 3 : (KeywordSearch::indexOf(text, word) >= 0 ? 1 : 0);
         if (score > 0)
             matches.append({score, &rt});
     }
@@ -1136,8 +1139,8 @@ QJsonObject Client::findDeferredTools(const QJsonObject& input) const
     std::stable_sort(matches.begin(), matches.end(),
                      [](const Match& a, const Match& b) { return a.score > b.score; });
     QJsonArray found;
-    // ponytail: keyword scoring, best 6. Enough for a few hundred tools with
-    // decent descriptions; an embedding search is the upgrade if it is not.
+    // ponytail: keyword scoring (KeywordSearch.h), best 6. Enough for a few
+    // hundred tools with decent descriptions; see there for the measured rate.
     for (int i = 0; i < matches.size() && i < 6; ++i) {
         const RegisteredTool& rt = *matches[i].tool;
         found.append(QJsonObject{{"name", rt.tool.name()},
@@ -1684,7 +1687,8 @@ ContextBreakdown Client::contextBreakdown() const
 
     auto estimateTokens = [](qsizetype chars) { return static_cast<int>(chars / 4); };
 
-    b.systemPromptTokens = estimateTokens(m_systemPrompt.toUtf8().size());
+    // What goes out as `system`; a later prompt is already in the messages as an update.
+    b.systemPromptTokens = estimateTokens(m_protocol->wireSystemPrompt().toUtf8().size());
 
     qsizetype toolsChars = 0;
     const bool isOllama = usesOpenAiToolFormat();   // name kept: the OpenAI tool format
@@ -1728,8 +1732,9 @@ void Client::refreshContextInfo()
                 toolSchemas.append(isOllama ? it.value().openAiSchema : it.value().claudeSchema);
         }
         QJsonArray messages = m_protocol->conversationMessages();
+        const QString systemPrompt = m_protocol->wireSystemPrompt();
 
-        QByteArray sigBytes = m_systemPrompt.toUtf8()
+        QByteArray sigBytes = systemPrompt.toUtf8()
             + QJsonDocument(toolSchemas).toJson(QJsonDocument::Compact)
             + QJsonDocument(messages).toJson(QJsonDocument::Compact);
         uint sig = qHash(sigBytes);
@@ -1738,7 +1743,7 @@ void Client::refreshContextInfo()
 
         m_tokenCountFetchInFlight = true;
         m_lastCountedHash = sig;
-        m_contextInfoProvider->countTokens(m_currentModel, m_systemPrompt, toolSchemas, messages);
+        m_contextInfoProvider->countTokens(m_currentModel, systemPrompt, toolSchemas, messages);
     });
 }
 

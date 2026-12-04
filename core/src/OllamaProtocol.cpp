@@ -11,7 +11,6 @@ OllamaProtocol::OllamaProtocol(const QUrl& url, QObject* parent)
     , m_url(url)
     , m_model("llama3.2")
     , m_maxTokens(2048)
-    , m_systemPrompt()
     , m_toolSchemas()
     , m_toolHandlers()
     , m_history()
@@ -63,7 +62,9 @@ void OllamaProtocol::setMaxTokens(int maxTokens)
 
 void OllamaProtocol::setSystemPrompt(const QString& systemPrompt)
 {
-    m_systemPrompt = systemPrompt;
+    m_desiredSystemPrompt = systemPrompt;
+    if (m_history.isEmpty())
+        m_systemPrompt = systemPrompt;
 }
 
 void OllamaProtocol::setUrl(const QUrl& url)
@@ -88,8 +89,9 @@ void OllamaProtocol::beginTurn(const QString& userMessage)
     beginTurn(userMessage, QJsonArray());
 }
 
-void OllamaProtocol::beginTurn(const QString& userMessage, const QJsonArray& images)
+void OllamaProtocol::beginTurn(const QString& prompt, const QJsonArray& images)
 {
+    const QString userMessage = escapeSystemPromptUpdateTag(prompt);
     QJsonObject msg;
     msg["role"]    = "user";
     msg["content"] = userMessage;
@@ -117,7 +119,12 @@ void OllamaProtocol::startNewTurn(const QJsonObject& userMessage)
     m_turnToolIterations = 0;
     m_historyLenBeforeTurn = m_history.size();
 
-    m_history.append(userMessage);
+    // Not a system message: many templates reject or drop one after the first.
+    QJsonObject message = userMessage;
+    const QString update = dueSystemPromptUpdate(m_history, m_desiredSystemPrompt, m_systemPrompt);
+    if (!update.isEmpty())
+        prefixUserText(message, update);
+    m_history.append(message);
 
     if (m_capabilities.contains(capabilityKey(m_model))) {
         continueTurnStart();
@@ -364,6 +371,7 @@ void OllamaProtocol::finishTurn(const QString& text)
 void OllamaProtocol::clearHistory()
 {
     m_history = QJsonArray();
+    m_systemPrompt = m_desiredSystemPrompt;
 }
 
 void OllamaProtocol::replaceHistory(const QJsonArray& messages)

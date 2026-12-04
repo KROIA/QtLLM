@@ -105,10 +105,11 @@ private:
     // next send.
     void        rollbackFailedTurn();
     // Current models bind every thinking block to the exact system prompt,
-    // tool list and messages that preceded it. Enabling/disabling a tool or
-    // editing the system prompt mid-conversation breaks that binding and the
-    // API rejects the next request. The documented recovery is to resend the
-    // history without its thinking blocks (text and tool calls stay).
+    // tool list and messages that preceded it. Enabling/disabling a tool
+    // mid-conversation breaks that binding and the API rejects the next
+    // request. The documented recovery is to resend the history without its
+    // thinking blocks (text and tool calls stay). A changed system prompt
+    // does not: it goes into the next user message, `system` stays as sent.
     void        stripThinkingBlocks();
     bool        m_thinkingStripped = false;   // recovery already used this turn
     // Models that predate the effort parameter reject it; remembered per model
@@ -150,7 +151,7 @@ private:
     QUrl                       m_url;
     QString                    m_model;
     int                        m_maxTokens;
-    QString                    m_systemPrompt;
+    QString                    m_desiredSystemPrompt;   // the latest setSystemPrompt()
     QList<QJsonObject>         m_toolSchemas;
     QMap<QString, ToolCallHandler> m_toolHandlers;
     QJsonArray                 m_history;
