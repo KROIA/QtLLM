@@ -88,4 +88,5 @@ Detailed documentation is in the [`documentation/`](documentation/) folder:
 
 | Version | Highlights |
 |---|---|
+| [1.2.0](changelogs/1.2.0.md) | Data directory, credential store, content-anchored bubbles, tool-result filter, cancellable background tools, Claude CLI path, translations; no auto pricing download |
 | [1.1.0](changelogs/1.1.0.md) | `Client` busy / availability state, `responseFailed`, reliable `cancelRequest()`; `AppKnowledge` bulk topics |
