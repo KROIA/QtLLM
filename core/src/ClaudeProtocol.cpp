@@ -283,7 +283,14 @@ void ClaudeProtocol::handleStreamEvent(const QString& event, const QJsonObject& 
         } else if (deltaType == QLatin1String("input_json_delta")) {
             m_streamPartialJson[index] += delta["partial_json"].toString().toUtf8();
         } else if (deltaType == QLatin1String("thinking_delta")) {
-            block["thinking"] = block["thinking"].toString() + delta["thinking"].toString();
+            const QString thinking = delta["thinking"].toString();
+            block["thinking"] = block["thinking"].toString() + thinking;
+            if (!thinking.isEmpty()) {
+                // Shown like answer text: a stream error after it fails the
+                // turn instead of a retry that would show it a second time.
+                m_streamTextEmitted = true;
+                emit reasoningDelta(thinking);
+            }
         } else if (deltaType == QLatin1String("signature_delta")) {
             block["signature"] = block["signature"].toString() + delta["signature"].toString();
         }
@@ -405,6 +412,10 @@ QJsonObject ClaudeProtocol::buildRequestBody() const
 
     if (m_effort != Effort::Default && !m_effortUnsupportedModels.contains(m_model))
         body["output_config"] = QJsonObject{{"effort", effortName(m_effort)}};
+    // Current models no longer return the thinking text unless asked for a
+    // summary; the effort above sets how much they think.
+    if (sendsThinking())
+        body["thinking"] = QJsonObject{{"type", "adaptive"}, {"display", "summarized"}};
 
     if (!m_toolSchemas.isEmpty()) {
         QJsonArray tools;
@@ -526,6 +537,26 @@ void ClaudeProtocol::onReplyReceived(const QByteArray& data)
             return;
         }
 
+        // A model (or gateway) without adaptive thinking or its summaries:
+        // only an error about the parameter itself ("thinking: Extra inputs",
+        // "thinking.type: ...", "adaptive thinking is not supported"), not
+        // one about thinking blocks in the messages ("Expected `thinking` or
+        // `redacted_thinking`..."), which would blacklist a capable model.
+        // ponytail: falls back to no thinking parameter at all; older models
+        // could take {"type":"enabled","budget_tokens":N} instead.
+        const bool aboutThinkingParameter = message.startsWith(QLatin1String("thinking"))
+            || message.contains(QLatin1String("thinking.type"))
+            || message.contains(QLatin1String("thinking.display"))
+            || message.contains(QLatin1String("adaptive"));
+        if (sendsThinking() && aboutThinkingParameter
+            && !message.contains(QLatin1String("signature"))
+            && !message.contains(QLatin1String("redacted_thinking"))) {
+            m_thinkingUnsupportedModels.append(m_model);
+            qDebug() << "ClaudeProtocol: model" << m_model << "rejects the thinking parameter - resending without it";
+            sendRequest();
+            return;
+        }
+
         // An endpoint that cannot stream: ask again for the whole answer.
         if (m_streamingEnabled && !m_streamUnsupported && message.contains(QLatin1String("stream"))) {
             m_streamUnsupported = true;
@@ -555,7 +586,50 @@ void ClaudeProtocol::onReplyReceived(const QByteArray& data)
     }
 
     m_retryCount = 0;
+    // A reasoningDelta handler may cancel the turn.
+    const quint64 cancelCount = m_cancelCount;
+    emitReasoning(root["content"].toArray());
+    if (cancelCount != m_cancelCount)
+        return;
     processResponse(root);
+}
+
+bool ClaudeProtocol::sendsThinking() const
+{
+    if (!m_reasoningSummaries || m_effort == Effort::Default
+        || m_effortUnsupportedModels.contains(m_model)
+        || m_thinkingUnsupportedModels.contains(m_model))
+        return false;
+
+    // With thinking on, the API rejects a tool loop whose calling assistant
+    // message does not start with a thinking block (thinking switched on
+    // mid-loop, blocks stripped, a fallback tool call). Such a loop goes on
+    // without the thinking parameter.
+    if (m_history.isEmpty())
+        return true;
+    const QJsonValue last = m_history.last().toObject()["content"];
+    if (!last.isArray() || last.toArray().at(0).toObject()["type"].toString() != QLatin1String("tool_result"))
+        return true;
+    for (int i = m_history.size() - 2; i >= 0; --i) {
+        const QJsonObject message = m_history[i].toObject();
+        if (message["role"].toString() != QLatin1String("assistant"))
+            continue;
+        const QString first = message["content"].toArray().at(0).toObject()["type"].toString();
+        return first == QLatin1String("thinking") || first == QLatin1String("redacted_thinking");
+    }
+    return true;
+}
+
+void ClaudeProtocol::emitReasoning(const QJsonArray& content)
+{
+    QString reasoning;
+    for (const QJsonValue& val : content) {
+        const QJsonObject block = val.toObject();
+        if (block["type"].toString() == QLatin1String("thinking"))
+            reasoning += block["thinking"].toString();
+    }
+    if (!reasoning.isEmpty())
+        emit reasoningDelta(reasoning);
 }
 
 void ClaudeProtocol::failTurn(const QString& message)

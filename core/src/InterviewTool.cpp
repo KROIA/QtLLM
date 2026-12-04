@@ -1,6 +1,8 @@
 #include "InterviewTool.h"
 #include "Client.h"
 #include "ChatDockWidget.h"
+#include "InterviewWidget.h"
+#include "Tool.h"
 
 #include <QJsonArray>
 #include <QPointer>
@@ -102,14 +104,37 @@ QJsonObject InterviewTool::parameterSchema()
 
 void InterviewTool::registerOn(Client* client, ChatDockWidget* chat)
 {
+    // Same schema as the raw form: one required "questions" property.
+    Tool tool;
+    tool.setName(name())
+        .setDescription(description())
+        .addRawParameter("questions",
+                         parameterSchema().value("properties").toObject().value("questions").toObject(),
+                         true)
+        // The user may take long to answer; the default async timeout is 5 minutes.
+        .setTimeoutMs(24 * 60 * 60 * 1000);
+
     QPointer<ChatDockWidget> guard(chat);
-    client->registerTool(name(), description(), parameterSchema(),
-        [guard](const QJsonObject& input) -> QJsonObject {
-            if (!guard)
-                return QJsonObject{{"status", "error"},
-                                   {"error",  "chat widget no longer available"}};
-            return guard->execInterview(input);
+    client->registerAsyncTool(tool, [guard](const QJsonObject& input, ToolCompletion done) {
+        if (!guard) {
+            done.finish(QJsonObject{{"status", "error"},
+                                    {"error",  "chat widget no longer available"}});
+            return;
+        }
+        InterviewWidget* card = guard->addInterviewWidget(input);
+        QObject::connect(card, &InterviewWidget::finished, card,
+                         [done](const QJsonObject& result) { done.finish(result); });
+        // The chat (and the card with it) torn down before an answer.
+        QObject::connect(card, &QObject::destroyed, [done]() {
+            done.finish(QJsonObject{{"status", "cancelled"}});
         });
+        // Turn cancelled, timeout or client destroyed: the question is void.
+        QPointer<InterviewWidget> cardGuard(card);
+        done.onCancelled([guard, cardGuard]() {
+            if (guard && cardGuard)
+                guard->removeInterviewWidget(cardGuard);
+        });
+    });
 }
 
 } // namespace QtLLM

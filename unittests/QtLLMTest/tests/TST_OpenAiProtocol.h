@@ -28,6 +28,7 @@ public:
         ADD_TEST(TST_OpenAiProtocol::testInvalidArgumentsAreAnsweredWithAnError);
         ADD_TEST(TST_OpenAiProtocol::testImageParts);
         ADD_TEST(TST_OpenAiProtocol::testToolImagesFollowAsUserMessage);
+        ADD_TEST(TST_OpenAiProtocol::testVisionOffSendsNoPictures);
         ADD_TEST(TST_OpenAiProtocol::testRejectedStreamOptionsIsRetriedWithout);
         ADD_TEST(TST_OpenAiProtocol::testHttpErrorRollsBackHistory);
         ADD_TEST(TST_OpenAiProtocol::testCancelTurn);
@@ -392,6 +393,38 @@ private:
         TEST_COMPARE(pictures["role"].toString(), QString("user"));
         TEST_COMPARE(pictures["content"].toArray()[1].toObject()["image_url"].toObject()["url"].toString(),
                      QString("data:image/png;base64,BBBB"));
+    }
+
+    // QL-20: setVisionSupported(false) keeps prompt and tool pictures out.
+    TEST_FUNCTION(testVisionOffSendsNoPictures)
+    {
+        TEST_START;
+
+        FakeOpenAi api;
+        api.enqueue(FakeOpenAi::completion("Text only"));
+        api.enqueue(FakeOpenAi::completion("", QJsonArray{
+            FakeOpenAi::toolCall("c1", "shot", "{}")}, "tool_calls"));
+        api.enqueue(FakeOpenAi::completion("Done"));
+        QtLLM::OpenAiProtocol protocol(api.baseUrl(), "");
+        protocol.setVisionSupported(false);
+        TEST_ASSERT(!protocol.supportsImageInput());
+        protocol.setTools({}, {{"shot", [](const QJsonObject&, QtLLM::ToolResultCallback done) {
+            QJsonObject result{{"status", "ok"}};
+            result[QtLLM::kToolImagesKey] = QJsonArray{QJsonObject{{"media_type", "image/png"}, {"data", "BBBB"}}};
+            done(result);
+        }}});
+
+        const QJsonArray images{QJsonObject{{"media_type", "image/png"}, {"data", "AAAA"}}};
+        runTurn(protocol, [&]() { protocol.beginTurn("look", images); });
+        TEST_COMPARE(messagesOf(api.body(0))[0].toObject()["content"].toString(), QString("look"));
+
+        const Outcome outcome = ask(protocol, "shoot");
+        TEST_COMPARE(outcome.response, QString("Done"));
+        const QJsonArray messages = messagesOf(api.body(2));
+        TEST_COMPARE(messages.size(), 5);   // user, assistant, user, assistant (call), tool
+        TEST_COMPARE(messages[4].toObject()["role"].toString(), QString("tool"));
+        TEST_ASSERT(messages[4].toObject()["content"].toString().contains("\"images\":1"));
+        TEST_ASSERT(!QJsonDocument(messages).toJson().contains("BBBB"));
     }
 
     TEST_FUNCTION(testRejectedStreamOptionsIsRetriedWithout)

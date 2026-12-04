@@ -41,7 +41,11 @@ public:
 
     void beginTurn(const QString& userMessage) override;
     void beginTurn(const QString& userMessage, const QJsonArray& images) override;
-    bool supportsImageInput() const override { return true; }
+    bool supportsImageInput() const override { return m_visionSupported; }
+    // There is no standard way to ask such a server whether the model sees
+    // pictures. false: prompt pictures and tool-result pictures are left out
+    // of the request (tool results keep their "images": N note). Default true.
+    void setVisionSupported(bool supported) { m_visionSupported = supported; }
     bool cancelTurn() override;
     void clearHistory() override;
     void replaceHistory(const QJsonArray& messages) override;
@@ -114,6 +118,7 @@ private:
     HttpTransport*             m_transport;
     HttpTransport*             m_modelsTransport;
     bool                       m_modelsFetchInProgress = false;
+    bool                       m_visionSupported = true;
 
     // Optional fields this endpoint rejected; left out until setUrl().
     // "max_tokens" here means max_completion_tokens is sent instead.

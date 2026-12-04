@@ -10,6 +10,7 @@
 #include <QJsonObject>
 #include <QString>
 #include <QMap>
+#include <QHash>
 #include <QElapsedTimer>
 
 namespace QtLLM {
@@ -48,11 +49,15 @@ private slots:
     void onModelsTransportError(const QString& message);
     void onCapabilityReplyReceived(const QByteArray& data);
     void onCapabilityTransportError(const QString& message);
+    void onShowReplyReceived(const QByteArray& data);
+    void onShowTransportError(const QString& message);
     void onStreamChunk(const QByteArray& data);
     void onStreamFinished();
 
 private:
     void        startNewTurn(const QJsonObject& userMessage);
+    // Second half of startNewTurn(), once the model's capabilities are known.
+    void        continueTurnStart();
     void        drainQueue();
     QJsonObject buildRequestBody() const;
     void        processResponse(const QJsonObject& responseJson);
@@ -87,6 +92,16 @@ private:
     // array includes "tools" when supported) and filters as it goes.
     void        checkNextModelCapability();
 
+    // /api/show "capabilities" ("completion", "tools", "vision", "thinking",
+    // ...) per server + model, filled by fetchModels() and before the first
+    // turn with a model. An empty list means the server did not say (older
+    // Ollama): pictures are sent as before and thinking stays unconfigured.
+    QString     capabilityKey(const QString& model) const;
+    QStringList modelCapabilities() const;
+    bool        visionAllowed() const;
+    // The "think" value for the current effort and model; Undefined = leave it out.
+    QJsonValue  thinkValue() const;
+
     QUrl                       m_url;
     QString                    m_model;
     int                        m_maxTokens;
@@ -97,6 +112,9 @@ private:
     HttpTransport*             m_transport;
     HttpTransport*             m_modelsTransport;      // separate transport for model listing
     HttpTransport*             m_capabilityTransport;  // sequential per-model /api/show capability check
+    HttpTransport*             m_showTransport;        // /api/show for the model a turn starts with
+    QHash<QString, QStringList> m_capabilities;        // see capabilityKey()
+    QString                    m_showKey;              // capabilityKey() the in-flight m_showTransport call is for
 
     QStringList                m_modelsPendingCapabilityCheck;
     QStringList                m_toolCapableModels;

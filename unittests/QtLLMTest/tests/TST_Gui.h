@@ -24,6 +24,7 @@
 #include <QTabWidget>
 #include <QTextEdit>
 #include <QTimer>
+#include <QToolButton>
 
 class TST_Gui : public UnitTest::Test
 {
@@ -41,6 +42,7 @@ public:
         ADD_TEST(TST_Gui::testChatCancelButtonCancelsTheTurn);
         ADD_TEST(TST_Gui::testChatClearButtonClearsConversation);
         ADD_TEST(TST_Gui::testChatStreamsIntoOneBubble);
+        ADD_TEST(TST_Gui::testChatReasoningCard);
         ADD_TEST(TST_Gui::testChatCompactButton);
         ADD_TEST(TST_Gui::testSettingsContextPolicyAndEffort);
         ADD_TEST(TST_Gui::testInterviewCardAnswer);
@@ -337,6 +339,67 @@ private:
                 ++bubbles;
         }
         TEST_COMPARE(bubbles, 1);
+    }
+
+    // The model's reasoning shows as a collapsed card above the answer; the
+    // header opens it, and setShowReasoning(false) keeps it out entirely.
+    TEST_FUNCTION(testChatReasoningCard)
+    {
+        TEST_START;
+        if (!UnitTest::Gui::isAvailable()) { TEST_MESSAGE("Skipping: no GUI session"); return; }
+
+        FakeApi api;
+        const QJsonArray content{
+            QJsonObject{{"type", "thinking"}, {"thinking", "Considering the request"}, {"signature", "S"}},
+            QJsonObject{{"type", "text"}, {"text", "The final answer"}}};
+        api.replies.enqueue(FakeApi::sse("end_turn", content));
+        api.replies.enqueue(FakeApi::sse("end_turn", content));
+        QtLLM::Client client("key", api.url());
+        client.setEffort(QtLLM::Effort::High);
+        client.setReasoningSummaries(true);
+        QtLLM::ChatDockWidget dock;
+        dock.setClient(&client);
+        QObject::connect(&client, &QtLLM::Client::responseReady,
+                         [&](const QString& text) { dock.addAssistantMessage(text); });
+        TEST_ASSERT(UnitTest::Gui::showAndWait(&dock));
+        TEST_ASSERT(dock.showReasoning());
+
+        client.sendPrompt("hi");
+        TEST_ASSERT(UnitTest::Gui::waitFor([&]() { return client.conversationHistory().size() == 2; }, 5000));
+
+        auto* header = find<QToolButton>("qtllm_reasoningHeader", &dock);
+        auto* text = find<QLabel>("qtllm_reasoningText", &dock);
+        TEST_ASSERT(header && text);
+        if (!header || !text)
+            return;
+        TEST_COMPARE(header->text(), QString("Reasoning"));
+        TEST_ASSERT(!text->isVisible());
+        TEST_COMPARE(text->text(), QString("Considering the request"));
+
+        QLabel* answer = nullptr;
+        for (QLabel* label : dock.findChildren<QLabel*>()) {
+            if (label->text().contains("The final answer"))
+                answer = label;
+        }
+        TEST_ASSERT(answer != nullptr);
+        // Compared by position in the messages layout: the answer bubble was
+        // just inserted and may not have geometry yet.
+        QWidget* card = header->parentWidget();
+        QWidget* container = card->parentWidget();
+        QWidget* bubble = answer;
+        while (bubble && bubble->parentWidget() != container)
+            bubble = bubble->parentWidget();
+        TEST_ASSERT(bubble && container->layout());
+        if (bubble && container->layout())
+            TEST_ASSERT(container->layout()->indexOf(card) < container->layout()->indexOf(bubble));
+
+        TEST_ASSERT(UnitTest::Gui::click(header));
+        TEST_ASSERT(UnitTest::Gui::waitFor([&]() { return text->isVisible(); }, 2000));
+
+        dock.setShowReasoning(false);
+        client.sendPrompt("again");
+        TEST_ASSERT(UnitTest::Gui::waitFor([&]() { return client.conversationHistory().size() == 4; }, 5000));
+        TEST_COMPARE(dock.findChildren<QToolButton*>("qtllm_reasoningHeader").size(), 1);
     }
 
     TEST_FUNCTION(testChatCompactButton)

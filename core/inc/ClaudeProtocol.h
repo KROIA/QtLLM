@@ -114,6 +114,11 @@ private:
     // Models that predate the effort parameter reject it; remembered per model
     // so only the first request pays for finding out.
     QStringList m_effortUnsupportedModels;
+    // Same for the "thinking" parameter (adaptive thinking with summaries).
+    QStringList m_thinkingUnsupportedModels;
+    bool        sendsThinking() const;
+    // Reasoning text of a whole (non-streamed) response, as one reasoningDelta.
+    void        emitReasoning(const QJsonArray& content);
 
     // --- streaming (server-sent events) ------------------------------------
     // The stream is folded back into the response object the non-streaming

@@ -56,8 +56,13 @@ namespace QtLLM
 
         // Insert an interactive interview card into the conversation
         // (non-blocking). See InterviewWidget for the request format.
-        // Emits interviewFinished() when the user submits or skips.
+        // Emits interviewFinished() when the user submits or skips. The
+        // "Thinking..." line is hidden while the card waits for the user.
         InterviewWidget* addInterviewWidget(const QJsonObject& request);
+        // Removes a card that is no longer to be answered (e.g. the turn that
+        // asked was cancelled) and shows "Thinking..." again while loading.
+        // interviewFinished() is not emitted.
+        void removeInterviewWidget(InterviewWidget* card);
 
         // Blocking convenience for tool handlers: inserts the card and spins
         // a local event loop (like QDialog::exec) until the user submits or
@@ -70,6 +75,14 @@ namespace QtLLM
         // Requires setClient(). Off by default.
         void setShowToolCalls(bool show);
         bool showToolCalls() const;
+
+        // The model's reasoning (Client::reasoningDelta) as a collapsed
+        // "Reasoning" card above the answer of its turn; it grows while
+        // streaming. Wired up by setClient(). On by default; false hides it.
+        void setShowReasoning(bool show);
+        bool showReasoning() const;
+        // Grows the reasoning card of the current turn, creating it first.
+        void appendReasoningDelta(const QString& text);
 
         void setLoading(bool loading);
         void setStatusText(const QString& text);
@@ -225,6 +238,10 @@ namespace QtLLM
         QPointer<QLabel> m_streamLabel;
         QString          m_streamText;
         QTimer           m_streamRenderTimer;   // coalesces deltas into ~20 repaints a second
+        // The reasoning card of the current turn.
+        QPointer<QLabel> m_reasoningLabel;
+        QString          m_reasoningText;
+        bool             m_showReasoning = true;
         QTimer m_tooltipTimer;
         bool m_autoScroll = true;
         bool m_programmaticScroll = false;

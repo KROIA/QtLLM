@@ -78,6 +78,13 @@ public:
     // True once finish() was called or the tool timed out - a long-running
     // tool can check it and stop early.
     bool isFinished() const;
+    // `callback` runs once, on the client's thread, when the call is dropped
+    // before finish(): the model's turn it belongs to was cancelled
+    // (Client::cancelRequest(), setProvider()), it timed out, or the client is
+    // being destroyed. A tool that shows UI closes it here. Runs at once, on
+    // the calling thread, when the call was dropped already; never after
+    // finish(). A second registration replaces the first.
+    void onCancelled(std::function<void()> callback) const;
 
 private:
     friend class Client;
@@ -197,7 +204,9 @@ public:
     // prompts are dropped and the unanswered prompt is removed from the
     // history. requestFinished() is emitted; responseReady() and
     // errorOccurred() are not. A tool handler that is already running is not
-    // interrupted - its result is discarded. Once this returns, nothing more
+    // interrupted - its result is discarded; an asynchronous tool the turn
+    // still waits for is told through ToolCompletion::onCancelled(), calls
+    // made with callTool() are not. Once this returns, nothing more
     // of the cancelled turn is delivered - not even answer text that was
     // already received and is still being processed (cancelling from inside a
     // responseDelta() handler stops the remaining deltas).
@@ -370,6 +379,14 @@ public:
     void setStreamingEnabled(bool enabled);
     bool streamingEnabled() const;
 
+    // Ask for a summary of the model's reasoning, delivered through
+    // reasoningDelta(). Claude: sent with a set effort (setEffort) as adaptive
+    // thinking with "display":"summarized"; a model that rejects it is asked
+    // again without it. Off by default, as thinking costs tokens; providers
+    // without it ignore it.
+    void setReasoningSummaries(bool enabled);
+    bool reasoningSummaries() const;
+
     // Consent gate before every tool execution (accept/decline pattern).
     // No handler set = everything allowed (default). Pass nullptr to reset.
     void setToolConsentHandler(ToolConsentHandler handler);
@@ -422,6 +439,14 @@ public:
     // such a control ignore it.
     void setParallelToolCalls(bool enabled);
     bool parallelToolCalls() const { return m_parallelToolCalls; }
+
+    // Provider::OpenAI only - such servers have no standard way to tell
+    // whether a model sees pictures. false: supportsImageInput() is false, a
+    // prompt with pictures is not sent, and pictures from tool results stay
+    // out of the request. Default true (pictures are sent). Claude always
+    // takes pictures; Ollama asks the server about the selected model.
+    void setVisionSupported(bool supported);
+    bool visionSupported() const { return m_visionSupported; }
 
 	void sendToolMessage(const QString& toolName, const QJsonObject& input);
 
@@ -491,6 +516,10 @@ signals:
     // A piece of answer text as it arrives (streaming). Includes text the
     // model writes before calling a tool.
     void responseDelta(const QString& text);
+    // A piece of the model's reasoning (see setReasoningSummaries()), emitted
+    // before the answer text it leads to; streamed when streaming is on,
+    // otherwise once per response.
+    void reasoningDelta(const QString& text);
     // Emitted just before the registered handler is called.
     void toolInvoked(const QString& toolName, const QJsonObject& input);
     // Emitted after the handler returns with its result.
@@ -587,8 +616,16 @@ private:
     void callDeferredTool(const QJsonObject& input, ToolResultCallback done);
 
     void recordSample(const UsageStats& stats);
+    // turnCall: made by the model in a chat turn, so cancelling the turn drops
+    // an asynchronous call still pending (ToolCompletion::onCancelled).
     ToolCallHandler wrapHandler(const QString& toolName, const RegisteredTool& rt,
-                                const ToolCallOptions& options = ToolCallOptions());
+                                const ToolCallOptions& options = ToolCallOptions(),
+                                bool turnCall = false);
+    void runTool(const QString& toolName, const QJsonObject& arguments,
+                 ToolResultCallback done, const ToolCallOptions& options, bool turnCall);
+    // Drops the pending asynchronous calls (only those of the turn, or all).
+    void dropPendingAsyncCalls(bool turnCallsOnly);
+    void pruneFinishedAsyncCalls();
     QJsonObject capResult(const QString& toolName, int toolLimit, QJsonObject result);
     QJsonObject filteredResult(const QString& toolName, const QJsonObject& result) const;
     void finishCompaction(const QString& summary);
@@ -604,6 +641,7 @@ private:
     QStringList                   m_allowedModels, m_blockedModels;
     double                        m_costLimitUsd = 0.0;
     bool                          m_parallelToolCalls = true;
+    bool                          m_visionSupported = true;
     QJsonArray                    m_history;
     ProtocolBase*                 m_protocol;
     UsageStats                    m_lastStats;
@@ -620,6 +658,8 @@ private:
     // Shared with completions and background handlers, which may outlive the
     // client; ~Client clears it under its lock.
     QSharedPointer<ClientLifetime> m_lifetime;
+    // Asynchronous calls handed out and maybe not finished yet.
+    QList<QSharedPointer<ToolCompletion::State>> m_pendingAsyncCalls;
     int                           m_backgroundShutdownTimeoutMs = 3000;
     ContextWindowResolver         m_contextWindowResolver;
     AccessTokenProvider           m_accessTokenProvider;
@@ -628,6 +668,7 @@ private:
     int                           m_maxToolResultChars = 20000; // 0 = unlimited
     Effort                        m_effort = Effort::Default;
     bool                          m_streamingEnabled = true;
+    bool                          m_reasoningSummaries = false;
 
     ContextPolicy                 m_contextPolicy;
     bool                          m_compacting = false;

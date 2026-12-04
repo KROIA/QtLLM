@@ -55,8 +55,10 @@ public:
     {
         // Required by AskUserQuestion (where the interview card is shown).
         ChatDockWidget* chat = nullptr;
-        // Parent for modal dialogs (FileDialog, MessageBox, ColorPicker,
+        // Parent for the dialogs (FileDialog, MessageBox, ColorPicker,
         // filesystem consent). May stay nullptr — dialogs are then unparented.
+        // The dialogs open window-modal to it without a nested event loop
+        // (asynchronous tools); Client::cancelRequest() closes an open one.
         QWidget* dialogParent = nullptr;
 
         // When true (default), ListDirectory/ReadTextFile ask the user for

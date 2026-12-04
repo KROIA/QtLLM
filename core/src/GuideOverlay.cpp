@@ -1,4 +1,5 @@
 #include "GuideOverlay.h"
+#include "OverlayHost.h"
 
 #include <QApplication>
 #include <QEvent>
@@ -144,10 +145,21 @@ bool readAnimation(const QJsonValue& value, OverlayAnimation* out, QString* erro
     return true;
 }
 
+GuideOverlay* findOverlay(QWidget* window)
+{
+    for (QWidget* parent : OverlayHost::layerParents(window))
+    {
+        if (GuideOverlay* overlay = parent->findChild<GuideOverlay*>(QString(), Qt::FindDirectChildrenOnly))
+            return overlay;
+    }
+    return nullptr;
+}
+
 } // namespace
 
 GuideOverlay::GuideOverlay(QWidget* window)
     : QWidget(window)
+    , m_window(window)
 {
     setObjectName("qtllm_guideOverlay");
     // Purely visual: clicks, hover and focus belong to the widgets underneath.
@@ -164,7 +176,7 @@ GuideOverlay::GuideOverlay(QWidget* window)
         for (const QString& id : itemIds())
         {
             const Entry* e = entry(id);
-            if (e && e->item.anchor.widget && e->item.anchor.place(parentWidget()).state == UiAnchorPlace::State::Gone)
+            if (e && e->item.anchor.widget && e->item.anchor.place(m_window).state == UiAnchorPlace::State::Gone)
                 removeItem(id);
         }
     });
@@ -177,9 +189,11 @@ GuideOverlay* GuideOverlay::forWindow(QWidget* anyWidgetInThatWindow)
     if (!anyWidgetInThatWindow)
         return nullptr;
     QWidget* window = anyWidgetInThatWindow->window();
-    if (GuideOverlay* existing = window->findChild<GuideOverlay*>(QString(), Qt::FindDirectChildrenOnly))
+    if (GuideOverlay* existing = findOverlay(window))
         return existing;
-    return new GuideOverlay(window);
+    GuideOverlay* overlay = new GuideOverlay(window);
+    OverlayHost::relocate(window);
+    return overlay;
 }
 
 void GuideOverlay::setAnimationsEnabled(bool enabled)
@@ -189,7 +203,9 @@ void GuideOverlay::setAnimationsEnabled(bool enabled)
     s_animationsEnabled = enabled;
     for (QWidget* window : QApplication::topLevelWidgets())
     {
-        if (GuideOverlay* overlay = window->findChild<GuideOverlay*>(QString(), Qt::FindDirectChildrenOnly))
+        if (qobject_cast<OverlayHost*>(window))
+            continue;
+        if (GuideOverlay* overlay = findOverlay(window))
             overlay->refreshAnimations();
     }
 }
@@ -202,10 +218,9 @@ bool GuideOverlay::animationsEnabled()
 QString GuideOverlay::addItem(const OverlayItem& newItem)
 {
     OverlayItem item = newItem;
-    QWidget* window = parentWidget();
     if (item.anchor.widget)
     {
-        if (item.anchor.widget->window() != window)
+        if (item.anchor.widget->window() != m_window)
             return QString();
     }
     else if (isLine(item.shape) ? item.from == item.to : !item.rect.isValid())
@@ -246,6 +261,8 @@ QString GuideOverlay::addItem(const OverlayItem& newItem)
         e.timer->start(item.durationMs);
     }
     m_items.append(e);
+    // A native child created since the last item: paint from a host window instead.
+    OverlayHost::relocate(m_window);
     startAnimation(m_items.last());
     raiseAboveSiblings();
     update(repaintRect(m_items.last()));
@@ -447,7 +464,7 @@ QJsonObject GuideOverlay::overlayItemToJson(const OverlayItem& item)
 
 bool GuideOverlay::eventFilter(QObject* watched, QEvent* event)
 {
-    QWidget* window = parentWidget();
+    QWidget* window = m_window;
     switch (event->type())
     {
     case QEvent::Resize:
@@ -498,7 +515,7 @@ bool GuideOverlay::geometryOf(const Entry& entry, QRectF* rect, QPointF* from, Q
     QRectF c = QRectF(this->rect());
     if (it.anchor.widget)
     {
-        const UiAnchorPlace place = it.anchor.place(parentWidget());
+        const UiAnchorPlace place = it.anchor.place(m_window);
         if (!place.isShown())
             return false;
         r = QRectF(place.rect).adjusted(-it.padding, -it.padding, it.padding, it.padding);

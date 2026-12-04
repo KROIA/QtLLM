@@ -267,6 +267,10 @@
         <translation>Denkt nach...</translation>
     </message>
     <message>
+        <source>Reasoning</source>
+        <translation>Überlegungen</translation>
+    </message>
+    <message>
         <source>Compact conversation
 
 Replaces the conversation so far with a summary of it, which frees most of the context window while the assistant still knows what you were doing.

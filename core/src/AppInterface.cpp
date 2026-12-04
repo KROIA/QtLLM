@@ -2,6 +2,7 @@
 #include "ChatDockWidget.h"
 #include "Client.h"
 #include "GuideOverlay.h"
+#include "OverlayHost.h"
 #include "SpeechBubble.h"
 #include "Tool.h"
 #include "ToolResult.h"
@@ -510,7 +511,7 @@ bool AppInterface::isDiscoverableWindow(QWidget* widget) const
     default:
         break;
     }
-    if (qobject_cast<GuideOverlay*>(widget) || qobject_cast<SpeechBubble*>(widget))
+    if (qobject_cast<GuideOverlay*>(widget) || qobject_cast<SpeechBubble*>(widget) || qobject_cast<OverlayHost*>(widget))
         return false;
     return !isExcluded(widget);
 }

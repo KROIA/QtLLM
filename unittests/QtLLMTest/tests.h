@@ -20,6 +20,7 @@
 #include "tests/TST_AppInterface.h"
 #include "tests/TST_Guidance.h"
 #include "tests/TST_BubbleAnchors.h"
+#include "tests/TST_OverlayNativeChild.h"
 #include "tests/TST_AppGuidance.h"
 #include "tests/TST_AppStyling.h"
 #include "tests/TST_AppInput.h"

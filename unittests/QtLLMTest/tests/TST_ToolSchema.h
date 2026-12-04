@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 
 #include "UnitTest.h"
 #include "QtLLM.h"
@@ -188,8 +189,11 @@ private:
         TEST_COMPARE(props["ratio"].toObject()["type"].toArray(),
                      (QJsonArray{"number", "null"}));
 
-        // Nullable enum must list null too, or null is still rejected
-        TEST_ASSERT(props["kind"].toObject()["enum"].toArray().contains(QJsonValue()));
+        // Nullable enum: anyOf [enum, null] (an enum next to a type list is rejected)
+        const QJsonArray kindAnyOf = props["kind"].toObject()["anyOf"].toArray();
+        TEST_COMPARE(kindAnyOf.size(), 2);
+        TEST_ASSERT(!kindAnyOf[0].toObject()["enum"].toArray().contains(QJsonValue()));
+        TEST_COMPARE(kindAnyOf[1].toObject()["type"].toString(), QString("null"));
 
         // Constraints strict mode rejects move into the description
         QJsonObject count = props["count"].toObject();
@@ -204,6 +208,15 @@ private:
         TEST_COMPARE(properties(options)["level"].toObject()["type"].toArray(),
                      (QJsonArray{"integer", "null"}));
 
+        // No key may be null ("items": null made the API reject the schema)
+        std::function<bool(const QJsonObject&)> hasNullKey = [&](const QJsonObject& o) {
+            for (auto it = o.begin(); it != o.end(); ++it) {
+                if (it.value().isNull()) return true;
+                if (it.value().isObject() && hasNullKey(it.value().toObject())) return true;
+            }
+            return false;
+        };
+        TEST_ASSERT(!hasNullKey(schema));
         // The full schema keeps ranges and defaults for client-side checks
         TEST_ASSERT(properties(tool.parameterSchema())["count"].toObject().contains("minimum"));
 

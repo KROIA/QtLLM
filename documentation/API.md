@@ -157,11 +157,12 @@ Execution order per tool call: **call cap → validation → consent → handler
 | Method | Description |
 |---|---|
 | `sendPrompt(QString)` | Append user message and send the full conversation to the API |
-| `sendPrompt(QString, QList<QImage>)` / `attachImages(list)` / `supportsImageInput()` | A prompt with pictures (scaled to 1568 px). `attachImages()` adds them to the next `sendPrompt()`, whoever calls it. Not on the subscription provider |
+| `sendPrompt(QString, QList<QImage>)` / `attachImages(list)` / `supportsImageInput()` | A prompt with pictures (scaled to 1568 px). `attachImages()` adds them to the next `sendPrompt()`, whoever calls it. Not on the subscription provider. Ollama asks the server (`/api/show`) whether the selected model has the `vision` capability; if not, the turn fails with `responseFailed` naming the model (QL-20) |
 | `removeLastExchange()` | Takes the last prompt and everything after it out of the conversation and returns the prompt - for "regenerate" and "edit" |
 | `importConversation(QJsonObject)` | Continue a conversation saved with `exportConversation()`. Same provider family only; thinking blocks are dropped |
 | `setCostLimitUsd(double)` | Stop sending once the conversation has cost that much; signal `costLimitReached(spent)` |
 | `setParallelToolCalls(bool)` | false: the model is asked to call one tool at a time |
+| `setVisionSupported(bool)` / `visionSupported()` | `Provider::OpenAI` only (no standard way to ask such a server): false makes `supportsImageInput()` false and keeps pictures from tool results out of the request. Default true (QL-20) |
 | `sendToolMessage(QString toolName, QJsonObject input)` | Start a model turn from application code, formatted as a tool event (e.g. "timer finished"). Costs tokens like any request |
 | `cancelRequest()` | Abort the turn in flight: request cancelled, queued prompts dropped, the unanswered prompt removed from the history. Emits `requestFinished()` only; nothing more of the turn is delivered once it returns, even deltas already received and still being parsed (cancelling inside a `responseDelta` handler stops the rest). A handler already running is not interrupted |
 | `isBusy()` | `true` while a chat turn runs: from `sendPrompt()` until `responseReady`, a turn error or `cancelRequest()` (queued prompts keep it `true`; compaction does not count) |
@@ -537,7 +538,7 @@ tool.setName("createCircle")
 | `addRawParameter(name, QJsonObject schema, required)` | Any JSON Schema for one parameter |
 | `setRange(name, min, max)` / `setDefault(name, value)` | `minimum`/`maximum`; a default that is applied when the model omits the parameter |
 | `addExample(QJsonObject input)` | Example call, rendered into the description the model reads |
-| `setStrict(bool)` | Claude strict mode: schema-valid input guaranteed by the API |
+| `setStrict(bool)` | Claude strict mode: schema-valid input guaranteed by the API. Optional parameters become required-but-nullable; `minimum`/`maximum`/`default`/`maxItems`/`minItems` > 1 move into the description. The API allows at most 16 nullable (union-typed) parameters per request across all strict tools, so mark only the tools that need it strict |
 | `Tool::prepareInput(schema, args, &error)` | What `Client::setValidateToolInput(true)` runs: converts `"5"`/`"true"`, normalises enum spelling, applies defaults, validates recursively and rejects unknown parameter names with a `did_you_mean` hint |
 | `Tool::isValidName(name)` | Names must match `[a-zA-Z0-9_-]{1,64}`; a violation is logged at registration |
 | `parameterSchema()` | The full parameter schema with ranges and defaults, also in strict mode. The schema to hand to `prepareInput()` / `validateAgainstSchema()` |
@@ -607,7 +608,7 @@ enum class BuiltinTool {
 ```cpp
 struct BuiltinTools::Context {
     ChatDockWidget* chat = nullptr;          // AskUserQuestion, RepeatingTask
-    QWidget* dialogParent = nullptr;         // modal dialogs
+    QWidget* dialogParent = nullptr;         // parent of the dialogs (window-modal)
     bool confirmFilesystemAccess = true;     // built-in consent dialog for
                                              // ListDirectory/ReadTextFile (read)
                                              // and WriteTextFile (write); offers
@@ -624,6 +625,8 @@ struct BuiltinTools::Context {
 
 Every built-in tool carries `title`/`group`/`statusText` metadata and behaves like a user tool afterwards (`setToolEnabled`, validation, consent hook, call cap all apply).
 
+The dialog tools (`file_dialog`, `show_message`, `pick_color`) and the filesystem consent dialog are asynchronous tools (`Client::registerAsyncTool`): the dialog opens window-modal to `dialogParent` with `open()`, no nested event loop runs, and the tool call ends when the dialog closes. When the call is dropped (`Client::cancelRequest()` of its turn, timeout, client destroyed; `ToolCompletion::onCancelled()`), the open dialog closes; when `dialogParent` is deleted with a dialog open, the call ends as cancelled (consent: declined). Parallel filesystem calls ask one after another - one consent box per access kind, and "allow for the rest of this session" answers the calls waiting behind it. Their timeout is 24 hours instead of the async default of 5 minutes.
+
 ---
 
 ## `QtLLM::InterviewTool`
@@ -637,7 +640,7 @@ The `ask_user_question` tool: lets the model interview the user through an inter
 | `static parameterSchema()` | Raw JSON Schema (questions 1–4, options 2–4, `multiSelect`, `allowCustom`) |
 | `static registerOn(Client*, ChatDockWidget*)` | Register on the client, wired to the chat. If the chat is destroyed while a question is pending, the tool returns an error result |
 
-The handler blocks in a local event loop (like `QDialog::exec`) until the user submits or skips; the UI stays responsive.
+An asynchronous tool (`Client::registerAsyncTool`): the card is added with `addInterviewWidget()`, no nested event loop runs, and the tool call ends when the user submits or skips. When the call is dropped (`Client::cancelRequest()` of its turn, timeout after 24 hours, client destroyed) the open card is removed (`ChatDockWidget::removeInterviewWidget()`). The chat's "Thinking..." line is hidden while the card waits.
 
 ---
 
@@ -682,7 +685,8 @@ Ready-made chat panel (`QDockWidget`): message bubbles with Markdown rendering, 
 | `submitPrompt(QString)` | Inject a prompt as if the user had typed it and pressed Send: renders the user bubble and emits `messageSent()`. Returns `false` and sends nothing when the text is blank or a response is in flight |
 | `setInputText(QString)` / `inputText()` | Prefill the input field without sending, so the user can edit a suggestion and send it themselves |
 | `clearMessages()` | Remove all bubbles |
-| `addInterviewWidget(QJsonObject request)` | Insert an interview card (non-blocking); result via `interviewFinished()` |
+| `addInterviewWidget(QJsonObject request)` | Insert an interview card (non-blocking); result via `interviewFinished()`. "Thinking..." is hidden until the card is answered |
+| `removeInterviewWidget(InterviewWidget*)` | Remove a card that is no longer to be answered; shows "Thinking..." again while loading. No `interviewFinished()` |
 | `execInterview(QJsonObject request)` | Blocking convenience for tool handlers: local event loop until submit/skip. Returns the result; `{"status":"cancelled"}` if the widget dies while waiting. GUI thread only |
 
 ### State & status
@@ -696,6 +700,8 @@ Ready-made chat panel (`QDockWidget`): message bubbles with Markdown rendering, 
 | `setClient(Client*)` | Bind a client: Save button exports the conversation itself, and a tool's `statusText` metadata is shown automatically while the tool runs |
 | `appendAssistantDelta(QString)` | Streaming: grow the current answer bubble by a piece of text, creating it on the first piece. `setClient()` connects it to `Client::responseDelta()` |
 | `setShowToolCalls(bool)` / `showToolCalls()` | Debug aid: every tool call appears as a collapsed card (tool name, description, parameters, result). Needs `setClient()`. Off by default |
+| `setShowReasoning(bool)` / `showReasoning()` | The model's reasoning (`Client::reasoningDelta()`) as a collapsed "Reasoning" card above the answer of its turn, growing while it streams; one card per turn. On by default; `false` shows none |
+| `appendReasoningDelta(QString)` | Grow the reasoning card of the current turn, creating it first. `setClient()` connects it to `Client::reasoningDelta()` |
 | `setContextBreakdown(ContextBreakdown)` | Update the context usage bar. `setClient()` does this on `Client::contextChanged()` |
 
 ### Texts
@@ -1021,8 +1027,10 @@ struct ModelInfo {
 |---|---|
 | `setStreamingEnabled(bool)` | Deliver the answer while it is generated. On by default; an endpoint that cannot stream is detected and used without it |
 | signal `responseDelta(QString)` | A piece of answer text as it arrives. `responseReady()` still fires once with all of it |
-| `setEffort(Effort)` | `Default, Low, Medium, High, XHigh, Max` — how much the model thinks before answering; the main cost lever. A model that rejects the setting is used without it |
+| `setEffort(Effort)` | `Default, Low, Medium, High, XHigh, Max` — how much the model thinks before answering; the main cost lever. A model that rejects the setting is used without it. Ollama: `Low` sends `"think":false`; higher levels send `"think":true` only to a model with the `thinking` capability (`gpt-oss`: `"low"`/`"medium"`/`"high"`) (QL-21) |
 | `QtLLM::effortName(Effort)` | The wire name (`"low"` ... `"max"`); empty for `Default` |
+| `setReasoningSummaries(bool)` / `reasoningSummaries()` | Ask for a summary of the model's reasoning. Claude: with an effort other than `Default` the request carries `"thinking":{"type":"adaptive","display":"summarized"}`; a model that rejects it is asked again without it (remembered per model). Off by default (thinking costs tokens); providers without reasoning ignore it |
+| signal `reasoningDelta(QString)` | A piece of the model's reasoning, before the answer text it leads to. Streamed when streaming is on, otherwise once per response. Also on `ProtocolBase` |
 | `setMaxToolResultChars(int)` | Cap for one serialized tool result (default 20000, 0 = unlimited). A larger result reaches the model as `{"truncated":true,"original_chars":N,"content_head":...,"hint":...}`. `Tool::setMaxResultChars()` overrides per tool; signal `toolResultTruncated()` |
 | `setContextPolicy(ContextPolicy)` | `limitTokens` (0 = the model's window), `autoCompact`, `triggerRatio` (0.9), `strategy` (`Summarize` / `DropOldest`) |
 | `compactConversation()` | Shrink the conversation now. `Summarize` sends one request and replaces the whole history with the returned summary; `DropOldest` removes whole turns from the front without a request. Signals `compactionStarted()`, `compactionFinished(before, after)`, `compactionFailed(message)` |
@@ -1056,7 +1064,8 @@ client.registerBackgroundTool(tool, [](const QJsonObject& input, const std::func
 |---|---|
 | `ToolCompletion::finish(result)` | Reports the result; any thread; only the first call counts |
 | `ToolCompletion::progress(text)` | Status line while working (`Client::toolProgress`) |
-| `ToolCompletion::isFinished()` | True once answered or timed out |
+| `ToolCompletion::isFinished()` | True once answered, timed out or dropped |
+| `ToolCompletion::onCancelled(callback)` | Runs once, on the client's thread, when the call is dropped before `finish()`: the turn it belongs to was cancelled (`cancelRequest()`, `setProvider()`), it timed out, or the client is being destroyed. A tool showing UI closes it here. Calls made with `callTool()` are not dropped by `cancelRequest()`. Registered after the drop: runs at once |
 | `registerBackgroundTool(tool, CancellableToolHandler)` | The handler also gets `isCancelled()`: true once the call timed out or the client is being destroyed |
 | `setBackgroundToolShutdownTimeout(ms)` / `backgroundToolShutdownTimeout()` | Background handlers run on a thread pool of the client's own. The destructor sets `isCancelled()` and waits this long for them (default 3000 ms; negative = as long as it takes); a handler still running then is left to finish on its own, its result discarded. The GUI thread is blocked meanwhile: a handler must honour `isCancelled()` and must not wait for the GUI thread (`BlockingQueuedConnection`, a reply from a widget), or it holds the destructor for the whole timeout |
 | `Tool::setTimeoutMs(int)` | Default 5 minutes; a tool that has not answered is reported to the model as timed out |
@@ -1071,7 +1080,7 @@ The turn waits for every call of a round and sends the results in the order of t
 return QtLLM::toolImage(widget->grab().toImage(), {{"what", "main window"}});
 ```
 
-The image travels in the provider's own image format (Claude: image block in the tool result; subscription: MCP image content), scaled to at most 1568 px on the long edge. Ollama currently receives the JSON with an `"images": N` note only. The result cap does not count images.
+The image travels in the provider's own image format (Claude: image block in the tool result; subscription: MCP image content), scaled to at most 1568 px on the long edge. Ollama: a model with the `vision` capability gets them in the tool message's `images` field; any other model gets the JSON with an `"images": N` note only (QL-20). The result cap does not count images.
 
 ---
 
@@ -1172,6 +1181,8 @@ const QString id = overlay->addItem(arrow);     // empty when refused
 
 Transparent, mouse-transparent layer over a whole top-level window. One per window, created on first use.
 
+**Windows with native children.** A child widget cannot paint over a native child's surface (a widget with `Qt::WA_NativeWindow` or `winId()`, a `QWidget::createWindowContainer()` container, a `QOpenGLWidget` in native mode). While the window has one, the overlay and the window's speech bubbles live in frameless, translucent tool windows (`Qt::Tool | Qt::FramelessWindowHint`) laid exactly over the window's client area: the overlay's is input-transparent (`Qt::WindowTransparentForInput`), the bubbles' is masked to the bubbles, so dragging and the close button keep working and clicks beside them reach the window. They follow the window's moves, resizes, minimise and hide, open without taking focus and stay above that window only, not above other applications. Checked when the overlay is created, on every `addItem()` and for every new bubble; a native child that appears later is covered from the next one on. Coordinates (`itemRect()`, `bubbleRect()`, `tailTip()`) stay window coordinates; `overlay->window()` is then the tool window. On Wayland the tool windows cannot be positioned by the application.
+
 | Member | Description |
 |---|---|
 | `static forWindow(QWidget*)` | The overlay of the window containing the widget |
@@ -1254,7 +1265,7 @@ enum class TourMode { AllAtOnce, OneAtATime };   // BubbleManager::TourMode
 
 ### `QtLLM::SpeechBubble`
 
-The bubble itself: a text box (rich text allowed) with a tail pointing at a target (a `UiAnchor`: a widget or something inside it) or a fixed point. It is a child of the target's window and, unlike the overlay, takes mouse input: drag the body to move it (the tail stays on the target), x closes it. It hides while the target is hidden, scrolled away or collapsed and deletes itself when the target is gone for good (destroyed, a followed row removed). Usually created through `BubbleManager`.
+The bubble itself: a text box (rich text allowed) with a tail pointing at a target (a `UiAnchor`: a widget or something inside it) or a fixed point. It is a child of the target's window (of a tool window laid over it while the window has a native child, see [`GuideOverlay`](#qtllmguideoverlay)) and, unlike the overlay, takes mouse input: drag the body to move it (the tail stays on the target), x closes it. It hides while the target is hidden, scrolled away or collapsed and deletes itself when the target is gone for good (destroyed, a followed row removed). Usually created through `BubbleManager`.
 
 - **`target.clip` (default): part of the content.** The bubble is placed inside the scroll area that holds the target. While that scroll area cuts the target, the bubble moves along with it and is cut at the scroll area's edges. Plain parent widgets don't cut it. If the bubble is too big for the scroll area, it floats.
 - **`target.clip = false`: floating.** The bubble stays whole inside the window, with the tail on the part of the target you can see.

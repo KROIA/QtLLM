@@ -155,6 +155,27 @@ struct ToolCompletion::State
     QString                                 toolName;
     std::function<void(const QJsonObject&)> deliver;   // runs on the GUI thread
     std::atomic<bool>                       finished{false};
+    bool                                    turnCall = false;
+    QMutex                                  cancelMutex;
+    std::function<void()>                   onCancelled;
+    bool                                    cancelled = false;   // under cancelMutex
+
+    // Client's thread. Marks the call finished without an answer from the
+    // tool; true when it was still open.
+    bool drop()
+    {
+        if (finished.exchange(true))
+            return false;
+        std::function<void()> callback;
+        {
+            QMutexLocker lock(&cancelMutex);
+            cancelled = true;
+            callback.swap(onCancelled);
+        }
+        if (callback)
+            callback();
+        return true;
+    }
 };
 
 void ToolCompletion::finish(const QJsonObject& result) const
@@ -180,6 +201,21 @@ bool ToolCompletion::isFinished() const
     return !d || d->finished.load();
 }
 
+void ToolCompletion::onCancelled(std::function<void()> callback) const
+{
+    if (!d)
+        return;
+    {
+        QMutexLocker lock(&d->cancelMutex);
+        if (!d->cancelled) {
+            d->onCancelled = std::move(callback);
+            return;
+        }
+    }
+    if (callback)
+        callback();
+}
+
 // ------------------------------------------------------------ Client
 
 Client::Client(const QString& apiKey, const QString& url, QObject* parent)
@@ -203,6 +239,8 @@ Client::Client(Provider provider, const QString& url, const QString& apiKey, QOb
 
 Client::~Client()
 {
+    // Tools still waiting (an open dialog) close now, while the client is whole.
+    dropPendingAsyncCalls(false);
     // From here on no completion reaches this object, from whatever thread.
     {
         QMutexLocker lock(&m_lifetime->mutex);
@@ -321,6 +359,10 @@ void Client::connectProtocol()
     connect(m_protocol, &ProtocolBase::responseDelta, this, [this](const QString& text) {
         if (!m_compacting && m_turnsInFlight > 0)
             emit responseDelta(text);
+    });
+    connect(m_protocol, &ProtocolBase::reasoningDelta, this, [this](const QString& text) {
+        if (!m_compacting && m_turnsInFlight > 0)
+            emit reasoningDelta(text);
     });
     connect(m_protocol, &ProtocolBase::modelsFetchFailed, this, [this]() { m_modelsFetchFailed = true; });
     connect(m_protocol, &ProtocolBase::transportFailed, this, [this]() { setAvailable(false); });
@@ -561,7 +603,8 @@ void Client::setProvider(Provider provider, const QString& url, const QString& a
     if (m_protocol) {
         // Ends a turn in flight properly (requestFinished reaches the UI)
         // instead of leaving a spinner waiting for a reply that never comes.
-        m_protocol->cancelTurn();
+        if (m_protocol->cancelTurn())
+            dropPendingAsyncCalls(true);
         m_protocol->disconnect(this);
         m_protocol->deleteLater();
     }
@@ -577,7 +620,9 @@ void Client::setProvider(Provider provider, const QString& url, const QString& a
     m_protocol->setSystemPrompt(m_systemPrompt);
     m_protocol->setEffort(m_effort);
     m_protocol->setStreamingEnabled(m_streamingEnabled);
+    m_protocol->setReasoningSummaries(m_reasoningSummaries);
     m_protocol->setParallelToolCalls(m_parallelToolCalls);
+    setVisionSupported(m_visionSupported);
     m_protocol->setContextLimit(m_contextPolicy.limitTokens);
     syncToolsToProtocol();
     m_compacting = false;
@@ -908,6 +953,17 @@ bool Client::streamingEnabled() const
     return m_streamingEnabled;
 }
 
+void Client::setReasoningSummaries(bool enabled)
+{
+    m_reasoningSummaries = enabled;
+    m_protocol->setReasoningSummaries(enabled);
+}
+
+bool Client::reasoningSummaries() const
+{
+    return m_reasoningSummaries;
+}
+
 void Client::setEffort(Effort effort)
 {
     m_effort = effort;
@@ -992,7 +1048,7 @@ void Client::syncToolsToProtocol()
         // by name anyway is served all the same.
         if (!it.value().deferred)
             schemas.append(isOllama ? it.value().openAiSchema : it.value().claudeSchema);
-        handlers.insert(it.key(), wrapHandler(it.key(), it.value()));
+        handlers.insert(it.key(), wrapHandler(it.key(), it.value(), ToolCallOptions(), true));
     }
     addDeferredToolAccess(schemas, handlers, isOllama);
     m_protocol->setTools(schemas, handlers);
@@ -1110,11 +1166,17 @@ void Client::callDeferredTool(const QJsonObject& input, ToolResultCallback done)
         args = QJsonDocument::fromJson(input.value("arguments").toString().toUtf8()).object();
 
     // Shown and logged as the tool it is, not as "call_tool".
-    callTool(name, args, std::move(done));
+    runTool(name, args, std::move(done), ToolCallOptions(), true);
 }
 
 void Client::callTool(const QString& toolName, const QJsonObject& arguments,
                       ToolResultCallback done, const ToolCallOptions& options)
+{
+    runTool(toolName, arguments, std::move(done), options, false);
+}
+
+void Client::runTool(const QString& toolName, const QJsonObject& arguments,
+                     ToolResultCallback done, const ToolCallOptions& options, bool turnCall)
 {
     const auto it = m_tools.constFind(toolName);
     if (it == m_tools.cend()) {
@@ -1140,7 +1202,7 @@ void Client::callTool(const QString& toolName, const QJsonObject& arguments,
     const bool announce = options.announce;
     if (announce)
         emit toolInvoked(toolName, args);
-    wrapHandler(toolName, it.value(), options)(args, [this, toolName, done, announce](const QJsonObject& result) {
+    wrapHandler(toolName, it.value(), options, turnCall)(args, [this, toolName, done, announce](const QJsonObject& result) {
         if (announce)
             emit toolCompleted(toolName, result);
         done(result);
@@ -1151,7 +1213,7 @@ void Client::callTool(const QString& toolName, const QJsonObject& arguments,
 // call cap -> input validation -> consent -> registered handler.
 // All checks are opt-in; with defaults this forwards to the handler unchanged.
 ToolCallHandler Client::wrapHandler(const QString& toolName, const RegisteredTool& rt,
-                                    const ToolCallOptions& options)
+                                    const ToolCallOptions& options, bool turnCall)
 {
     ToolHandler inner = rt.handler;
     AsyncToolHandler asyncInner = rt.asyncHandler;
@@ -1163,7 +1225,7 @@ ToolCallHandler Client::wrapHandler(const QString& toolName, const RegisteredToo
     const bool countInTurn = options.countInTurn;
     const bool askConsent = options.askConsent;
 
-    return [this, toolName, inner, asyncInner, timeoutMs, parameterSchema, toolLimit, countInTurn, askConsent]
+    return [this, toolName, inner, asyncInner, timeoutMs, parameterSchema, toolLimit, countInTurn, askConsent, turnCall]
            (const QJsonObject& input, ToolResultCallback reply) {
         // Every way out: the application's filter first, then the size cap.
         const ToolResultCallback done = [this, toolName, toolLimit, reply](const QJsonObject& result) {
@@ -1223,12 +1285,41 @@ ToolCallHandler Client::wrapHandler(const QString& toolName, const RegisteredToo
         completion.d->lifetime = m_lifetime;
         completion.d->toolName = toolName;
         completion.d->deliver = done;
-        QTimer::singleShot(timeoutMs, this, [completion, timeoutMs]() {
-            completion.finish(toolError(QStringLiteral(
-                "The tool did not answer within %1 seconds.").arg(timeoutMs / 1000)));
+        completion.d->turnCall = turnCall;
+        pruneFinishedAsyncCalls();
+        m_pendingAsyncCalls.append(completion.d);
+        // Weak: an answered call must not stay in memory for the whole timeout;
+        // m_pendingAsyncCalls holds the unanswered ones.
+        const QWeakPointer<ToolCompletion::State> pending = completion.d;
+        QTimer::singleShot(timeoutMs, this, [pending, timeoutMs]() {
+            const QSharedPointer<ToolCompletion::State> state = pending.toStrongRef();
+            if (state && state->drop())
+                state->deliver(toolError(QStringLiteral(
+                    "The tool did not answer within %1 seconds.").arg(timeoutMs / 1000)));
         });
         asyncInner(args, completion);
     };
+}
+
+void Client::pruneFinishedAsyncCalls()
+{
+    // QList::removeIf() is Qt 6 only.
+    m_pendingAsyncCalls.erase(std::remove_if(m_pendingAsyncCalls.begin(), m_pendingAsyncCalls.end(),
+                                             [](const QSharedPointer<ToolCompletion::State>& state) {
+                                                 return state->finished.load();
+                                             }),
+                              m_pendingAsyncCalls.end());
+}
+
+void Client::dropPendingAsyncCalls(bool turnCallsOnly)
+{
+    // A copy: a cancel callback may start another call.
+    const QList<QSharedPointer<ToolCompletion::State>> pending = m_pendingAsyncCalls;
+    for (const QSharedPointer<ToolCompletion::State>& state : pending) {
+        if (!turnCallsOnly || state->turnCall)
+            state->drop();
+    }
+    pruneFinishedAsyncCalls();
 }
 
 void Client::sendPrompt(const QString& userMessage)
@@ -1255,6 +1346,13 @@ void Client::setParallelToolCalls(bool enabled)
 {
     m_parallelToolCalls = enabled;
     m_protocol->setParallelToolCalls(enabled);
+}
+
+void Client::setVisionSupported(bool supported)
+{
+    m_visionSupported = supported;
+    if (auto* openAi = qobject_cast<OpenAiProtocol*>(m_protocol))
+        openAi->setVisionSupported(supported);
 }
 
 void Client::sendPrompt(const QString& userMessage, const QList<QImage>& promptImages)
@@ -1392,6 +1490,7 @@ void Client::cancelRequest()
 {
     if (!m_protocol->cancelTurn())
         return;
+    dropPendingAsyncCalls(true);
     m_turnsInFlight = 0;
     updateBusy();
     if (m_compacting) {

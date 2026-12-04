@@ -2,8 +2,14 @@
 
 #include "UnitTest.h"
 #include "QtLLM.h"
+#include "OllamaProtocol.h"
+#include "FakeOllama.h"
+#include <QEventLoop>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
+#include <QTimer>
+#include <functional>
 
 
 // Regression coverage for the Ollama chat-URL / provider-construction fixes.
@@ -26,9 +32,62 @@ public:
         ADD_TEST(TST_OllamaProtocol::testProviderSwitchPreservesTools);
         ADD_TEST(TST_OllamaProtocol::testOpenAiSchemaMultipleParamsAndEnum);
         ADD_TEST(TST_OllamaProtocol::testRawSchemaToolMissingRequiredParam);
+        ADD_TEST(TST_OllamaProtocol::testVisionModelGetsPictures);
+        ADD_TEST(TST_OllamaProtocol::testNoVisionModelFailsTurn);
+        ADD_TEST(TST_OllamaProtocol::testToolPicturesOnlyForVisionModels);
+        ADD_TEST(TST_OllamaProtocol::testThinkPerEffortAndCapability);
+        ADD_TEST(TST_OllamaProtocol::testThinkingStaysOutOfAnswer);
+        ADD_TEST(TST_OllamaProtocol::testCancelInReasoningOnLastStreamLine);
     }
 
 private:
+
+    struct Outcome
+    {
+        QString     response;
+        QStringList errors;
+        QStringList reasoning;
+    };
+
+    // Starts a turn and spins until it answers or fails (or 5 s pass).
+    static Outcome runTurn(QtLLM::OllamaProtocol& protocol, const std::function<void()>& start)
+    {
+        Outcome outcome;
+        bool ended = false;
+        QEventLoop loop;
+        QList<QMetaObject::Connection> connections;
+        connections << QObject::connect(&protocol, &QtLLM::ProtocolBase::responseReady, [&](const QString& text) {
+            outcome.response = text;
+            ended = true;
+            loop.quit();
+        });
+        connections << QObject::connect(&protocol, &QtLLM::ProtocolBase::errorOccurred, [&](const QString& message) {
+            outcome.errors.append(message);
+            ended = true;
+            loop.quit();
+        });
+        connections << QObject::connect(&protocol, &QtLLM::ProtocolBase::reasoningDelta, [&](const QString& text) {
+            outcome.reasoning.append(text);
+        });
+        QTimer::singleShot(5000, &loop, &QEventLoop::quit);
+        start();
+        if (!ended)
+            loop.exec();
+        for (const QMetaObject::Connection& c : connections)
+            QObject::disconnect(c);
+        return outcome;
+    }
+
+    static Outcome ask(QtLLM::OllamaProtocol& protocol, const QString& prompt,
+                       const QJsonArray& images = QJsonArray())
+    {
+        return runTurn(protocol, [&]() { protocol.beginTurn(prompt, images); });
+    }
+
+    static QJsonArray picture(const QString& data)
+    {
+        return QJsonArray{QJsonObject{{"media_type", "image/png"}, {"data", data}}};
+    }
 
     // Tests
 
@@ -174,6 +233,203 @@ private:
 
         TEST_COMPARE(result["status"].toString(), QString("error"));
         TEST_ASSERT(result.contains("expected"));
+    }
+
+
+    // QL-20: prompt pictures reach a vision model (and one whose server does
+    // not report capabilities); /api/show is asked once per model.
+    TEST_FUNCTION(testVisionModelGetsPictures)
+    {
+        TEST_START;
+
+        FakeOllama api;
+        api.capabilities = QStringList{"completion", "vision"};
+        api.replies << FakeOllama::chat("A cat") << FakeOllama::chat("Still a cat");
+        QtLLM::OllamaProtocol protocol(QUrl(api.url()));
+        protocol.setStreamingEnabled(false);
+
+        const Outcome outcome = ask(protocol, "look", picture("AAAA"));
+        TEST_ASSERT(outcome.errors.isEmpty());
+        TEST_COMPARE(outcome.response, QString("A cat"));
+        const QJsonObject user = api.body(0)["messages"].toArray()[0].toObject();
+        TEST_COMPARE(user["images"].toArray().size(), 1);
+        TEST_COMPARE(user["images"].toArray()[0].toString(), QString("AAAA"));
+
+        ask(protocol, "again");
+        TEST_COMPARE(api.showRequests, 1);
+
+        FakeOllama old;
+        old.noCapabilities = true;
+        old.replies << FakeOllama::chat("Seen");
+        QtLLM::OllamaProtocol oldProtocol(QUrl(old.url()));
+        oldProtocol.setStreamingEnabled(false);
+        TEST_COMPARE(ask(oldProtocol, "look", picture("AAAA")).response, QString("Seen"));
+        TEST_COMPARE(old.body(0)["messages"].toArray()[0].toObject()["images"].toArray().size(), 1);
+    }
+
+
+    TEST_FUNCTION(testNoVisionModelFailsTurn)
+    {
+        TEST_START;
+
+        FakeOllama api;
+        api.capabilities = QStringList{"completion", "tools"};
+        QtLLM::OllamaProtocol protocol(QUrl(api.url()));
+        protocol.setModel("textonly:7b");
+        protocol.setStreamingEnabled(false);
+
+        const Outcome outcome = ask(protocol, "look", picture("AAAA"));
+        TEST_COMPARE(outcome.errors.size(), 1);
+        TEST_ASSERT(outcome.errors.first().contains("textonly:7b"));
+        TEST_ASSERT(outcome.errors.first().contains("pictures"));
+        TEST_COMPARE(api.bodies.size(), 0);
+        TEST_ASSERT(protocol.conversationMessages().isEmpty());
+    }
+
+
+    // Tool pictures go on the tool message for a vision model; a model
+    // without vision gets only the "images": N note in the content.
+    TEST_FUNCTION(testToolPicturesOnlyForVisionModels)
+    {
+        TEST_START;
+
+        for (bool vision : {true, false}) {
+            FakeOllama api;
+            api.capabilities = vision ? QStringList{"completion", "tools", "vision"}
+                                      : QStringList{"completion", "tools"};
+            api.replies << FakeOllama::chat("", QJsonArray{FakeOllama::toolCall("shot")})
+                        << FakeOllama::chat("Seen");
+            QtLLM::OllamaProtocol protocol(QUrl(api.url()));
+            protocol.setStreamingEnabled(false);
+            protocol.setTools({}, {{"shot", [](const QJsonObject&, QtLLM::ToolResultCallback done) {
+                QJsonObject result{{"status", "ok"}};
+                result[QtLLM::kToolImagesKey] = QJsonArray{QJsonObject{{"media_type", "image/png"}, {"data", "BBBB"}}};
+                done(result);
+            }}});
+
+            const Outcome outcome = ask(protocol, "shoot");
+            TEST_COMPARE(outcome.response, QString("Seen"));
+            const QJsonArray messages = api.body(1)["messages"].toArray();
+            TEST_COMPARE(messages.size(), 3);
+            const QJsonObject tool = messages[2].toObject();
+            TEST_COMPARE(tool["role"].toString(), QString("tool"));
+            TEST_ASSERT(tool["content"].toString().contains("\"images\":1"));
+            TEST_ASSERT(!tool["content"].toString().contains("BBBB"));
+            if (vision) {
+                TEST_COMPARE(tool["images"].toArray()[0].toString(), QString("BBBB"));
+            } else {
+                TEST_ASSERT(!tool.contains("images"));
+            }
+        }
+    }
+
+
+    // QL-21: effort -> "think". Default leaves it out; low turns thinking
+    // off; higher levels only for a model with "thinking"; gpt-oss gets levels.
+    TEST_FUNCTION(testThinkPerEffortAndCapability)
+    {
+        TEST_START;
+
+        struct Case
+        {
+            QString       model;
+            bool          thinking;
+            QtLLM::Effort effort;
+            QJsonValue    expected;   // Undefined = no "think" field
+        };
+        const QJsonValue none(QJsonValue::Undefined);
+        const QList<Case> cases{
+            {"qwen3",   true,  QtLLM::Effort::Default, none},
+            {"qwen3",   true,  QtLLM::Effort::Low,     false},
+            {"qwen3",   true,  QtLLM::Effort::Medium,  true},
+            {"qwen3",   true,  QtLLM::Effort::Max,     true},
+            {"llama3",  false, QtLLM::Effort::Low,     false},
+            {"llama3",  false, QtLLM::Effort::High,    none},
+            {"gpt-oss:20b", true, QtLLM::Effort::Low,    QString("low")},
+            {"gpt-oss:20b", true, QtLLM::Effort::Medium, QString("medium")},
+            {"gpt-oss:20b", true, QtLLM::Effort::XHigh,  QString("high")},
+        };
+        for (const Case& c : cases) {
+            FakeOllama api;
+            api.capabilities = c.thinking ? QStringList{"completion", "thinking"}
+                                          : QStringList{"completion"};
+            api.replies << FakeOllama::chat("ok");
+            QtLLM::OllamaProtocol protocol(QUrl(api.url()));
+            protocol.setStreamingEnabled(false);
+            protocol.setModel(c.model);
+            protocol.setEffort(c.effort);
+
+            TEST_COMPARE(ask(protocol, "hi").response, QString("ok"));
+            const QJsonObject body = api.body(0);
+            if (c.expected.isUndefined()) {
+                TEST_ASSERT(!body.contains("think"));
+            } else {
+                TEST_ASSERT(body["think"] == c.expected);
+            }
+        }
+    }
+
+
+    // Thinking text that arrives goes out as reasoningDelta (whatever
+    // setReasoningSummaries says), never into the answer - streamed and not.
+    TEST_FUNCTION(testThinkingStaysOutOfAnswer)
+    {
+        TEST_START;
+
+        FakeOllama api;
+        api.capabilities = QStringList{"completion", "thinking"};
+        api.replies << FakeOllama::chat("Four", QJsonArray(), "2 plus 2")
+                    << FakeOllama::stream("2 plus 2", "Four");
+        QtLLM::OllamaProtocol protocol(QUrl(api.url()));
+        protocol.setEffort(QtLLM::Effort::High);
+        protocol.setStreamingEnabled(false);
+
+        Outcome outcome = ask(protocol, "2+2?");
+        TEST_ASSERT(api.body(0)["think"].toBool());
+        TEST_COMPARE(outcome.response, QString("Four"));
+        TEST_ASSERT(outcome.reasoning == QStringList{"2 plus 2"});
+
+        protocol.setStreamingEnabled(true);
+        outcome = ask(protocol, "again?");
+        TEST_ASSERT(outcome.errors.isEmpty());
+        TEST_COMPARE(outcome.response, QString("Four"));
+        TEST_ASSERT(outcome.reasoning == QStringList{"2 plus 2"});
+        TEST_ASSERT(!QJsonDocument(protocol.conversationMessages()).toJson().contains("2 plus 2"));
+    }
+
+
+    // The final stream line (done + thinking, no trailing newline) is handled
+    // when the stream ends; cancelling from reasoningDelta there must end the
+    // turn once, without an answer or an error.
+    TEST_FUNCTION(testCancelInReasoningOnLastStreamLine)
+    {
+        TEST_START;
+
+        FakeOllama api;
+        api.capabilities = QStringList{"completion", "thinking"};
+        api.replies << QJsonDocument(QJsonObject{
+            {"message", QJsonObject{{"role", "assistant"}, {"content", "Four"}, {"thinking", "2 plus 2"}}},
+            {"done", true}, {"prompt_eval_count", 5}, {"eval_count", 2}}).toJson(QJsonDocument::Compact);
+        QtLLM::OllamaProtocol protocol(QUrl(api.url()));
+        protocol.setEffort(QtLLM::Effort::High);
+
+        int finished = 0, errors = 0, answers = 0;
+        QObject::connect(&protocol, &QtLLM::ProtocolBase::reasoningDelta,
+                         [&](const QString&) { protocol.cancelTurn(); });
+        QObject::connect(&protocol, &QtLLM::ProtocolBase::requestFinished, [&]() { ++finished; });
+        QObject::connect(&protocol, &QtLLM::ProtocolBase::errorOccurred, [&](const QString&) { ++errors; });
+        QObject::connect(&protocol, &QtLLM::ProtocolBase::responseReady, [&](const QString&) { ++answers; });
+
+        protocol.beginTurn("2+2?");
+        QEventLoop loop;
+        QTimer::singleShot(1000, &loop, &QEventLoop::quit);
+        loop.exec();
+
+        TEST_COMPARE(api.bodies.size(), 1);
+        TEST_COMPARE(finished, 1);
+        TEST_COMPARE(errors, 0);
+        TEST_COMPARE(answers, 0);
+        TEST_ASSERT(protocol.conversationMessages().isEmpty());
     }
 
 };

@@ -27,7 +27,9 @@ namespace QtLLM
 
 // A text box with a tail pointing at a target of its window: a widget, or a
 // cell, tab, text range, point... in it (UiAnchor), or a fixed point. Child of
-// the target's window; unlike GuideOverlay it takes mouse input: drag the body
+// the target's window, or of a tool window laid over it while the window has a
+// native child (see GuideOverlay); coordinates are window coordinates either
+// way. Unlike GuideOverlay it takes mouse input: drag the body
 // to move it (the tail stays on the target), x closes it. Hides while the
 // target is hidden or scrolled away, deletes itself when the target is gone
 // for good (destroyed, a followed row removed).
@@ -103,6 +105,7 @@ private:
     void applyGeometry();
 
     QString m_id;
+    QWidget* m_window = nullptr;  // the target's window; the parent unless hosted
     UiAnchor m_anchor;
     UiAnchorWatcher* m_watcher = nullptr;
     QPoint m_point;               // anchor without a target, window coordinates

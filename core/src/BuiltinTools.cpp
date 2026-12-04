@@ -25,11 +25,44 @@
 #include <QTimer>
 #include <QUrl>
 
+#include <functional>
+#include <memory>
+
 namespace QtLLM
 {
 
 namespace
 {
+
+// A person may take long to answer; the async tools' default 5 minute
+// timeout would close a dialog the user is still working in.
+const int kUserWaitTimeoutMs = 24 * 60 * 60 * 1000;
+
+QJsonObject dialogCancelled()
+{
+    return QJsonObject{{"status", "cancelled"},
+                       {"message", "user cancelled the dialog"}};
+}
+
+// Opens `dialog` without a nested event loop (window-modal to its parent) and
+// deletes it once closed. A call dropped meanwhile (turn cancelled, timeout,
+// client destroyed) closes it. A dialog destroyed unanswered - its parent was
+// deleted - finishes the call with `destroyedResult`.
+void openForTool(QDialog* dialog, const ToolCompletion& done,
+                 const QJsonObject& destroyedResult)
+{
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    // finish() counts only once: after an answer this does nothing.
+    QObject::connect(dialog, &QObject::destroyed, [done, destroyedResult]() {
+        done.finish(destroyedResult);
+    });
+    QPointer<QDialog> guard(dialog);
+    done.onCancelled([guard]() {
+        if (guard)
+            guard->reject();
+    });
+    dialog->open();
+}
 
 // ---------------------------------------------------------------- FileDialog
 
@@ -55,47 +88,48 @@ void registerFileDialog(Client* client, QWidget* dialogParent)
                       "starts in. Defaults to the user's home directory.", false)
         .addParameter("filter", "string",
                       "File type filter in Qt syntax; ignored for selectFolder.",
-                      false);
+                      false)
+        .setTimeoutMs(kUserWaitTimeoutMs);
 
     QPointer<QWidget> parent(dialogParent);
-    client->registerTool(tool, [parent](const QJsonObject& args) -> QJsonObject {
+    client->registerAsyncTool(tool, [parent](const QJsonObject& args, ToolCompletion done) {
         const QString mode   = args["mode"].toString();
         const QString title  = args.value("title").toString(
                                    QStringLiteral("Select"));
         const QString start  = args.value("startPath").toString(QDir::homePath());
         const QString filter = args.value("filter").toString();
 
+        if (mode != "openFile" && mode != "openFiles" && mode != "saveFile"
+            && mode != "selectFolder") {
+            done.finish(toolError("invalid value for 'mode'",
+                                  {{"allowed_values", QJsonArray{"openFile", "openFiles",
+                                                                 "saveFile", "selectFolder"}}}));
+            return;
+        }
+
+        QFileDialog* dialog = new QFileDialog(parent, title, start,
+                                              mode == "selectFolder" ? QString() : filter);
         if (mode == "openFile") {
-            QString path = QFileDialog::getOpenFileName(parent, title, start, filter);
-            if (path.isEmpty())
-                return QJsonObject{{"status", "cancelled"},
-                                   {"message", "user cancelled the dialog"}};
-            return toolOk({{"path", path}});
+            dialog->setFileMode(QFileDialog::ExistingFile);
+        } else if (mode == "openFiles") {
+            dialog->setFileMode(QFileDialog::ExistingFiles);
+        } else if (mode == "saveFile") {
+            dialog->setFileMode(QFileDialog::AnyFile);
+            dialog->setAcceptMode(QFileDialog::AcceptSave);
+        } else {
+            dialog->setFileMode(QFileDialog::Directory);
+            dialog->setOption(QFileDialog::ShowDirsOnly);
         }
-        if (mode == "openFiles") {
-            QStringList paths = QFileDialog::getOpenFileNames(parent, title, start, filter);
-            if (paths.isEmpty())
-                return QJsonObject{{"status", "cancelled"},
-                                   {"message", "user cancelled the dialog"}};
-            return toolOk({{"paths", QJsonArray::fromStringList(paths)}});
-        }
-        if (mode == "saveFile") {
-            QString path = QFileDialog::getSaveFileName(parent, title, start, filter);
-            if (path.isEmpty())
-                return QJsonObject{{"status", "cancelled"},
-                                   {"message", "user cancelled the dialog"}};
-            return toolOk({{"path", path}});
-        }
-        if (mode == "selectFolder") {
-            QString path = QFileDialog::getExistingDirectory(parent, title, start);
-            if (path.isEmpty())
-                return QJsonObject{{"status", "cancelled"},
-                                   {"message", "user cancelled the dialog"}};
-            return toolOk({{"path", path}});
-        }
-        return toolError("invalid value for 'mode'",
-                         {{"allowed_values", QJsonArray{"openFile", "openFiles",
-                                                        "saveFile", "selectFolder"}}});
+        QObject::connect(dialog, &QDialog::finished, dialog, [dialog, mode, done](int result) {
+            const QStringList paths = dialog->selectedFiles();
+            if (result != QDialog::Accepted || paths.isEmpty())
+                done.finish(dialogCancelled());
+            else if (mode == "openFiles")
+                done.finish(toolOk({{"paths", QJsonArray::fromStringList(paths)}}));
+            else
+                done.finish(toolOk({{"path", paths.first()}}));
+        });
+        openForTool(dialog, done, dialogCancelled());
     });
 }
 
@@ -116,25 +150,33 @@ void registerMessageBox(Client* client, QWidget* dialogParent)
         .addEnumParameter("type", {"info", "warning", "question"},
                           "Kind of message box.", true)
         .addParameter("message", "string", "The text to show.", true)
-        .addParameter("title", "string", "Window title.", false);
+        .addParameter("title", "string", "Window title.", false)
+        .setTimeoutMs(kUserWaitTimeoutMs);
 
     QPointer<QWidget> parent(dialogParent);
-    client->registerTool(tool, [parent](const QJsonObject& args) -> QJsonObject {
+    client->registerAsyncTool(tool, [parent](const QJsonObject& args, ToolCompletion done) {
         const QString type    = args["type"].toString().toLower();
         const QString message = args["message"].toString();
         const QString title   = args.value("title").toString(
                                     QStringLiteral("Assistant"));
+        const bool question   = (type == "question");
 
-        if (type == "question") {
-            auto answer = QMessageBox::question(parent, title, message,
-                                                QMessageBox::Yes | QMessageBox::No);
-            return toolOk({{"answer", answer == QMessageBox::Yes ? "yes" : "no"}});
-        }
-        if (type == "warning")
-            QMessageBox::warning(parent, title, message);
-        else
-            QMessageBox::information(parent, title, message);
-        return toolOk();
+        QMessageBox* box = new QMessageBox(
+            question ? QMessageBox::Question
+                     : type == "warning" ? QMessageBox::Warning : QMessageBox::Information,
+            title, message,
+            question ? QMessageBox::Yes | QMessageBox::No
+                     : QMessageBox::StandardButtons(QMessageBox::Ok),
+            parent);
+        QObject::connect(box, &QDialog::finished, box, [box, question, done](int) {
+            if (!question) {
+                done.finish(toolOk());
+                return;
+            }
+            const bool yes = box->standardButton(box->clickedButton()) == QMessageBox::Yes;
+            done.finish(toolOk({{"answer", yes ? "yes" : "no"}}));
+        });
+        openForTool(box, done, question ? dialogCancelled() : toolOk());
     });
 }
 
@@ -155,24 +197,29 @@ void registerColorPicker(Client* client, QWidget* dialogParent)
         .setStatusText("Waiting for color selection…")
         .addParameter("initialColor", "string",
                       "Preselected color, e.g. \"#ff8800\" or \"red\".", false)
-        .addParameter("title", "string", "Dialog window title.", false);
+        .addParameter("title", "string", "Dialog window title.", false)
+        .setTimeoutMs(kUserWaitTimeoutMs);
 
     QPointer<QWidget> parent(dialogParent);
-    client->registerTool(tool, [parent](const QJsonObject& args) -> QJsonObject {
+    client->registerAsyncTool(tool, [parent](const QJsonObject& args, ToolCompletion done) {
         QColor initial(args.value("initialColor").toString());
         if (!initial.isValid())
             initial = Qt::white;
-        const QString title = args.value("title").toString(
-                                  QStringLiteral("Select color"));
 
-        QColor color = QColorDialog::getColor(initial, parent, title);
-        if (!color.isValid())
-            return QJsonObject{{"status", "cancelled"},
-                               {"message", "user cancelled the dialog"}};
-        return toolOk({{"hex", color.name()},
-                       {"r", color.red()},
-                       {"g", color.green()},
-                       {"b", color.blue()}});
+        QColorDialog* dialog = new QColorDialog(initial, parent);
+        dialog->setWindowTitle(args.value("title").toString(QStringLiteral("Select color")));
+        QObject::connect(dialog, &QDialog::finished, dialog, [dialog, done](int result) {
+            const QColor color = dialog->selectedColor();
+            if (result != QDialog::Accepted || !color.isValid()) {
+                done.finish(dialogCancelled());
+                return;
+            }
+            done.finish(toolOk({{"hex", color.name()},
+                                {"r", color.red()},
+                                {"g", color.green()},
+                                {"b", color.blue()}}));
+        });
+        openForTool(dialog, done, dialogCancelled());
     });
 }
 
@@ -322,35 +369,121 @@ enum class FsAccess { Read, Write };
 bool s_sessionAllowRead  = false;
 bool s_sessionAllowWrite = false;
 
-// Modal consent dialog shown before every filesystem tool call (unless the
-// user already allowed this access kind for the session). Runs on the GUI
-// thread — handlers are guaranteed synchronous there.
-bool filesystemAccessAllowed(QWidget* parent, FsAccess access,
-                             const QString& description)
+// A filesystem call waiting for the user's consent.
+struct ConsentRequest
 {
-    bool& sessionFlag = (access == FsAccess::Write) ? s_sessionAllowWrite
-                                                    : s_sessionAllowRead;
-    if (sessionFlag)
-        return true;
+    QPointer<QWidget>            parent;
+    QString                      description;
+    ToolCompletion               done;
+    std::function<QJsonObject()> work;
+};
 
-    QMessageBox box(parent);
-    box.setIcon(QMessageBox::Question);
-    box.setWindowTitle(QCoreApplication::translate("QtLLM::BuiltinTools", "Allow filesystem access?"));
-    box.setText(QCoreApplication::translate("QtLLM::BuiltinTools", "The assistant requests filesystem access:"));
-    box.setInformativeText(description);
-    QCheckBox* remember = new QCheckBox(
-        access == FsAccess::Write
-            ? QCoreApplication::translate("QtLLM::BuiltinTools", "Allow file writes for the rest of this session")
-            : QCoreApplication::translate("QtLLM::BuiltinTools", "Allow file reads for the rest of this session"),
-        &box);
-    box.setCheckBox(remember);
-    box.setStandardButtons(QMessageBox::Yes | QMessageBox::No);
-    box.setDefaultButton(QMessageBox::No);
+// Per access kind (index FsAccess): one consent box at a time, the other
+// calls wait behind it - "allow for the session" in the open box then
+// answers them too, as the old blocking dialogs did one after another.
+QList<ConsentRequest> s_consentQueue[2];
+bool                  s_consentBoxOpen[2] = {false, false};
 
-    const bool allowed = (box.exec() == QMessageBox::Yes);
-    if (allowed && remember->isChecked())
-        sessionFlag = true;
-    return allowed;
+bool& sessionAllowed(FsAccess access)
+{
+    return access == FsAccess::Write ? s_sessionAllowWrite : s_sessionAllowRead;
+}
+
+// Opens the consent box for the next queued call that still waits, running
+// the ones the session already allows.
+void showNextConsent(FsAccess access)
+{
+    QList<ConsentRequest>& queue = s_consentQueue[int(access)];
+    while (!queue.isEmpty()) {
+        const ConsentRequest request = queue.takeFirst();
+        if (request.done.isFinished())
+            continue;   // dropped while waiting (cancel, timeout)
+        if (sessionAllowed(access)) {
+            request.done.finish(request.work());
+            continue;
+        }
+
+        s_consentBoxOpen[int(access)] = true;
+        const QJsonObject declined = toolError("user declined", {{"reason", "consent_denied"}});
+        QMessageBox* box = new QMessageBox(request.parent);
+        box->setIcon(QMessageBox::Question);
+        box->setWindowTitle(QCoreApplication::translate("QtLLM::BuiltinTools", "Allow filesystem access?"));
+        box->setText(QCoreApplication::translate("QtLLM::BuiltinTools", "The assistant requests filesystem access:"));
+        box->setInformativeText(request.description);
+        QCheckBox* remember = new QCheckBox(
+            access == FsAccess::Write
+                ? QCoreApplication::translate("QtLLM::BuiltinTools", "Allow file writes for the rest of this session")
+                : QCoreApplication::translate("QtLLM::BuiltinTools", "Allow file reads for the rest of this session"),
+            box);
+        box->setCheckBox(remember);
+        box->setStandardButtons(QMessageBox::Yes | QMessageBox::No);
+        box->setDefaultButton(QMessageBox::No);
+
+        const std::shared_ptr<bool> answered = std::make_shared<bool>(false);
+        QObject::connect(box, &QDialog::finished, box,
+                         [box, remember, access, request, declined, answered](int) {
+            *answered = true;
+            s_consentBoxOpen[int(access)] = false;
+            // The call was dropped meanwhile (cancel, timeout): no file access then.
+            if (!request.done.isFinished()) {
+                if (box->standardButton(box->clickedButton()) != QMessageBox::Yes) {
+                    request.done.finish(declined);
+                } else {
+                    if (remember->isChecked())
+                        sessionAllowed(access) = true;
+                    request.done.finish(request.work());
+                }
+            }
+            showNextConsent(access);
+        });
+        // Destroyed without finished(): its parent was deleted. The next box
+        // opens later, not under a parent that is being torn down.
+        QObject::connect(box, &QObject::destroyed, [access, answered]() {
+            if (*answered)
+                return;
+            s_consentBoxOpen[int(access)] = false;
+            QTimer::singleShot(0, qApp, [access]() {
+                if (!s_consentBoxOpen[int(access)])
+                    showNextConsent(access);
+            });
+        });
+        openForTool(box, request.done, declined);
+        return;
+    }
+}
+
+// Consent dialog shown before every filesystem tool call (unless confirm is
+// off or the user already allowed this access kind for the session). Runs
+// `work` and reports its result once allowed; declining reports
+// consent_denied. Runs on the GUI thread, without a nested event loop.
+void runWithFilesystemConsent(QWidget* parent, bool confirm,
+                              FsAccess access, const QString& description,
+                              const ToolCompletion& done,
+                              const std::function<QJsonObject()>& work)
+{
+    if (!confirm || sessionAllowed(access)) {
+        done.finish(work());
+        return;
+    }
+    s_consentQueue[int(access)].append(ConsentRequest{parent, description, done, work});
+    if (!s_consentBoxOpen[int(access)])
+        showNextConsent(access);
+}
+
+// Registers a filesystem tool whose `work` runs once the user consented;
+// `describe` is what the consent dialog shows.
+void registerFilesystemTool(Client* client, Tool tool, QWidget* dialogParent, bool confirm,
+                            FsAccess access,
+                            const std::function<QString(const QJsonObject&)>& describe,
+                            const std::function<QJsonObject(const QJsonObject&)>& work)
+{
+    if (confirm)
+        tool.setTimeoutMs(kUserWaitTimeoutMs);
+    QPointer<QWidget> parent(dialogParent);
+    client->registerAsyncTool(tool, [=](const QJsonObject& args, ToolCompletion done) {
+        runWithFilesystemConsent(parent, confirm, access, describe(args), done,
+                                 [work, args]() { return work(args); });
+    });
 }
 
 void registerListDirectory(Client* client, QWidget* dialogParent, bool confirm)
@@ -373,11 +506,11 @@ void registerListDirectory(Client* client, QWidget* dialogParent, bool confirm)
         .addParameter("limit", "integer", "Maximum number of entries (default 200, at most 500).", false)
         .setReadOnly(true);
 
-    QPointer<QWidget> parent(dialogParent);
-    client->registerTool(tool, [parent, confirm](const QJsonObject& args) -> QJsonObject {
-        if (confirm && !filesystemAccessAllowed(parent, FsAccess::Read,
-                QCoreApplication::translate("QtLLM::BuiltinTools", "List directory:\n%1").arg(args["path"].toString())))
-            return toolError("user declined", {{"reason", "consent_denied"}});
+    registerFilesystemTool(client, tool, dialogParent, confirm, FsAccess::Read,
+        [](const QJsonObject& args) {
+            return QCoreApplication::translate("QtLLM::BuiltinTools", "List directory:\n%1").arg(args["path"].toString());
+        },
+        [](const QJsonObject& args) -> QJsonObject {
         QDir dir(args["path"].toString());
         if (!dir.exists())
             return toolError("directory does not exist",
@@ -435,12 +568,12 @@ void registerReadTextFile(Client* client, QWidget* dialogParent, bool confirm)
         .setMaxResultChars(0)
         .setReadOnly(true);
 
-    QPointer<QWidget> parent(dialogParent);
-    client->registerTool(tool, [parent, confirm](const QJsonObject& args) -> QJsonObject {
+    registerFilesystemTool(client, tool, dialogParent, confirm, FsAccess::Read,
+        [](const QJsonObject& args) {
+            return QCoreApplication::translate("QtLLM::BuiltinTools", "Read file:\n%1").arg(args["path"].toString());
+        },
+        [](const QJsonObject& args) -> QJsonObject {
         const QString path = args["path"].toString();
-        if (confirm && !filesystemAccessAllowed(parent, FsAccess::Read,
-                QCoreApplication::translate("QtLLM::BuiltinTools", "Read file:\n%1").arg(path)))
-            return toolError("user declined", {{"reason", "consent_denied"}});
         QFile file(path);
         if (!file.exists())
             return toolError("file does not exist", {{"path", path}});
@@ -485,15 +618,15 @@ void registerWriteTextFile(Client* client, QWidget* dialogParent, bool confirm)
         .addParameter("append", "boolean",
                       "true appends, false (default) overwrites.", false);
 
-    QPointer<QWidget> parent(dialogParent);
-    client->registerTool(tool, [parent, confirm](const QJsonObject& args) -> QJsonObject {
+    registerFilesystemTool(client, tool, dialogParent, confirm, FsAccess::Write,
+        [](const QJsonObject& args) {
+            return QCoreApplication::translate("QtLLM::BuiltinTools", "%1 file:\n%2")
+                .arg(args.value("append").toBool(false) ? QCoreApplication::translate("QtLLM::BuiltinTools", "Append to")
+                                                        : QCoreApplication::translate("QtLLM::BuiltinTools", "Write"))
+                .arg(args["path"].toString());
+        },
+        [](const QJsonObject& args) -> QJsonObject {
         const QString path = args["path"].toString();
-        if (confirm && !filesystemAccessAllowed(parent, FsAccess::Write,
-                QCoreApplication::translate("QtLLM::BuiltinTools", "%1 file:\n%2")
-                    .arg(args.value("append").toBool(false) ? QCoreApplication::translate("QtLLM::BuiltinTools", "Append to")
-                                                            : QCoreApplication::translate("QtLLM::BuiltinTools", "Write"))
-                    .arg(path)))
-            return toolError("user declined", {{"reason", "consent_denied"}});
         QIODevice::OpenMode mode = QIODevice::WriteOnly | QIODevice::Text;
         if (args.value("append").toBool(false))
             mode |= QIODevice::Append;

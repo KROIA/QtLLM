@@ -149,6 +149,13 @@ Not all Ollama models support tool calling. Models known to work:
 - `mistral-nemo`
 - `qwen2.5:7b`, `qwen2.5:14b`
 
+### Pictures and thinking
+
+Before the first turn with a model the protocol asks `POST /api/show` for its `capabilities` (cached per server and model):
+
+- Pictures in a prompt need `vision`; without it the turn fails with an error naming the model. Pictures from tool results reach a `vision` model in the tool message's `images` field; other models see the `"images": N` note only. A server too old to report capabilities gets the pictures as before.
+- `setEffort()`: `Low` sends `"think": false`; `Medium` and above send `"think": true` to a model with `thinking` (`gpt-oss`: `"low"` / `"medium"` / `"high"`). Thinking text the model sends arrives through `reasoningDelta()`, never in the answer.
+
 ### Cost
 
 `UsageStats::sessionCostUsd` is always `0.0` for Ollama — local inference has no API cost.
@@ -168,6 +175,7 @@ QtLLM::Client client(QtLLM::Provider::OpenAI, "http://localhost:1234/v1");   // 
 - The url may be the base or the full `.../chat/completions`; a bare host gets `/v1`.
 - Models come from `GET <base>/models`; a model the server does not list is replaced by one it does.
 - Streaming, tools (also asynchronous), pictures in prompts and in tool results, `setParallelToolCalls(false)`, effort as `reasoning_effort`.
+- Such servers cannot say whether a model sees pictures: `Client::setVisionSupported(false)` for a text-only model keeps pictures out (prompts with pictures are refused, tool results keep an `"images": N` note).
 - An optional request field the server rejects (`stream_options`, `reasoning_effort`, `parallel_tool_calls`, `max_tokens` vs `max_completion_tokens`) is left out from then on.
 - No tokenizer endpoint: the context bar shows estimates. Cost is 0 for models the price table does not know.
 

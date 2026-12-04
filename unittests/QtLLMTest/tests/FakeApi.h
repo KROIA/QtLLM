@@ -81,6 +81,8 @@ struct FakeApi
                 start["text"] = "";
             else if (type == "tool_use")
                 start["input"] = QJsonObject();
+            else if (type == "thinking")
+                start = QJsonObject{{"type", "thinking"}, {"thinking", ""}, {"signature", ""}};
             out += event("content_block_start", {{"index", i}, {"content_block", start}});
 
             QString text;
@@ -90,6 +92,8 @@ struct FakeApi
             } else if (type == "tool_use") {
                 text = QString::fromUtf8(QJsonDocument(block["input"].toObject()).toJson(QJsonDocument::Compact));
                 deltaType = "input_json_delta"; field = "partial_json";
+            } else if (type == "thinking") {
+                text = block["thinking"].toString(); deltaType = "thinking_delta"; field = "thinking";
             }
             if (!deltaType.isEmpty()) {
                 const int half = text.size() / 2;
@@ -97,6 +101,9 @@ struct FakeApi
                     out += event("content_block_delta", {{"index", i},
                         {"delta", QJsonObject{{"type", deltaType}, {field, part}}}});
             }
+            if (type == "thinking")
+                out += event("content_block_delta", {{"index", i},
+                    {"delta", QJsonObject{{"type", "signature_delta"}, {"signature", block["signature"]}}}});
             out += event("content_block_stop", {{"index", i}});
         }
         out += event("message_delta", {{"delta", QJsonObject{{"stop_reason", stopReason}}},

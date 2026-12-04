@@ -102,7 +102,7 @@ void OpenAiProtocol::beginTurn(const QString& userMessage)
 void OpenAiProtocol::beginTurn(const QString& userMessage, const QJsonArray& images)
 {
     QJsonObject msg{{"role", "user"}};
-    if (images.isEmpty()) {
+    if (images.isEmpty() || !m_visionSupported) {
         msg["content"] = userMessage;
     } else {
         QJsonArray parts{QJsonObject{{"type", "text"}, {"text", userMessage}}};
@@ -577,6 +577,8 @@ void OpenAiProtocol::finishToolRound(const QSharedPointer<ToolRound>& round)
     QJsonArray imageParts;
     for (int i = 0; i < round->results.size(); ++i) {
         m_history.append(round->results[i]);
+        if (!m_visionSupported)
+            continue;
         for (const QJsonValue& image : round->images[i])
             imageParts.append(imagePart(image.toObject()));
     }

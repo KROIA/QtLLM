@@ -41,6 +41,10 @@ public:
         ADD_TEST(TST_TurnHandling::testStreamedAnswerArrivesInPieces);
         ADD_TEST(TST_TurnHandling::testStreamedToolCallSurvivesSplitChunks);
         ADD_TEST(TST_TurnHandling::testStreamingCanBeTurnedOff);
+        ADD_TEST(TST_TurnHandling::testStreamedReasoningPrecedesAnswer);
+        ADD_TEST(TST_TurnHandling::testReasoningOfWholeResponse);
+        ADD_TEST(TST_TurnHandling::testReasoningRequestFollowsEffortAndSwitch);
+        ADD_TEST(TST_TurnHandling::testThinkingBlockErrorKeepsThinkingOn);
         ADD_TEST(TST_TurnHandling::testInventedParameterIsRejectedWhenValidating);
         ADD_TEST(TST_TurnHandling::testCompactionReplacesHistoryWithSummary);
         ADD_TEST(TST_TurnHandling::testAutoCompactionAtTheLimit);
@@ -447,6 +451,142 @@ private:
         TEST_COMPARE(runTurn(client, "hi").response, QString("whole"));
         TEST_COMPARE(deltas, 0);
         TEST_ASSERT(!api.messageBodies.value(0).contains("\"stream\""));
+    }
+
+    // Summarized thinking arrives as thinking_delta events before the answer;
+    // the block with its signature stays in the history for the next request.
+    TEST_FUNCTION(testStreamedReasoningPrecedesAnswer)
+    {
+        TEST_START;
+
+        FakeApi api;
+        api.replies.enqueue(FakeApi::sse("end_turn", QJsonArray{
+            QJsonObject{{"type", "thinking"}, {"thinking", "Weighing the options"}, {"signature", "SIG-R"}},
+            QJsonObject{{"type", "text"}, {"text", "Answer"}}}));
+        api.replies.enqueue(FakeApi::textReply("again"));
+
+        QtLLM::Client client("key", api.url());
+        client.setEffort(QtLLM::Effort::High);
+        client.setReasoningSummaries(true);
+        QStringList events;
+        QString reasoning;
+        QObject::connect(&client, &QtLLM::Client::reasoningDelta, [&](const QString& text) {
+            reasoning += text;
+            events.append("r");
+        });
+        QObject::connect(&client, &QtLLM::Client::responseDelta,
+                         [&](const QString&) { events.append("t"); });
+
+        const Outcome outcome = runTurn(client, "hi");
+        TEST_ASSERT(outcome.errors.isEmpty());
+        TEST_COMPARE(outcome.response, QString("Answer"));
+        TEST_COMPARE(reasoning, QString("Weighing the options"));
+        TEST_COMPARE(events.join(QString()), QString("rrtt"));
+        TEST_ASSERT(api.messageBodies.value(0).contains(
+            "\"thinking\":{\"display\":\"summarized\",\"type\":\"adaptive\"}"));
+
+        TEST_COMPARE(runTurn(client, "more").response, QString("again"));
+        TEST_ASSERT(api.messageBodies.value(1).contains("SIG-R"));
+        TEST_ASSERT(api.messageBodies.value(1).contains("Weighing the options"));
+    }
+
+    // Without streaming, a response's reasoning is delivered in one piece.
+    TEST_FUNCTION(testReasoningOfWholeResponse)
+    {
+        TEST_START;
+
+        FakeApi api;
+        api.replies.enqueue(FakeApi::reply("end_turn", QJsonArray{
+            QJsonObject{{"type", "thinking"}, {"thinking", "Short thought"}, {"signature", "S"}},
+            QJsonObject{{"type", "text"}, {"text", "whole"}}}));
+
+        QtLLM::Client client("key", api.url());
+        client.setStreamingEnabled(false);
+        client.setEffort(QtLLM::Effort::Low);
+        QStringList reasoning;
+        bool beforeAnswer = false;
+        QObject::connect(&client, &QtLLM::Client::reasoningDelta,
+                         [&](const QString& text) { reasoning.append(text); });
+        QObject::connect(&client, &QtLLM::Client::responseReady,
+                         [&](const QString&) { beforeAnswer = reasoning.size() == 1; });
+
+        TEST_COMPARE(runTurn(client, "hi").response, QString("whole"));
+        TEST_COMPARE(reasoning.size(), 1);
+        TEST_COMPARE(reasoning.value(0), QString("Short thought"));
+        TEST_ASSERT(beforeAnswer);
+    }
+
+    // The thinking parameter goes out only with a set effort and the switch
+    // turned on (off by default), and is dropped for a model that rejects it.
+    TEST_FUNCTION(testReasoningRequestFollowsEffortAndSwitch)
+    {
+        TEST_START;
+
+        FakeApi api;
+        api.replies.enqueue(FakeApi::textReply("plain"));
+        api.replies.enqueue(FakeApi::textReply("off"));
+        api.replies.enqueue(QByteArray(
+            "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\","
+            "\"message\":\"thinking.type: adaptive thinking is not supported on this model\"}}"));
+        api.replies.enqueue(FakeApi::textReply("fallback"));
+
+        QtLLM::Client client("key", api.url());
+        TEST_COMPARE(runTurn(client, "a").response, QString("plain"));
+        TEST_ASSERT(!api.messageBodies.value(0).contains("\"thinking\":{"));
+
+        // Default: an effort alone does not turn thinking on.
+        TEST_ASSERT(!client.reasoningSummaries());
+        client.setEffort(QtLLM::Effort::Medium);
+        TEST_COMPARE(runTurn(client, "b").response, QString("off"));
+        TEST_ASSERT(!api.messageBodies.value(1).contains("\"thinking\":{"));
+        TEST_ASSERT(api.messageBodies.value(1).contains("output_config"));
+
+        client.setReasoningSummaries(true);
+        const Outcome rejected = runTurn(client, "c");
+        TEST_ASSERT(rejected.errors.isEmpty());
+        TEST_COMPARE(rejected.response, QString("fallback"));
+        TEST_ASSERT(api.messageBodies.value(2).contains("\"display\":\"summarized\""));
+        TEST_ASSERT(!api.messageBodies.value(3).contains("\"thinking\":{"));
+        TEST_ASSERT(api.messageBodies.value(3).contains("output_config"));
+    }
+
+    // A tool call without a thinking block is continued without the thinking
+    // parameter, and an API error about thinking blocks in the messages is
+    // not taken as "the model has no thinking".
+    TEST_FUNCTION(testThinkingBlockErrorKeepsThinkingOn)
+    {
+        TEST_START;
+
+        FakeApi api;
+        api.replies.enqueue(FakeApi::toolUseReply("probe", QJsonObject()));
+        api.replies.enqueue(FakeApi::textReply("done"));
+        api.replies.enqueue(QByteArray(
+            "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":"
+            "\"messages.1.content.0.type: Expected `thinking` or `redacted_thinking`, but found `tool_use`. "
+            "When `thinking` is enabled, a final `assistant` message must start with a thinking block.\"}}"));
+        api.replies.enqueue(FakeApi::textReply("ok"));
+
+        QtLLM::Client client("key", api.url());
+        client.setEffort(QtLLM::Effort::High);
+        client.setReasoningSummaries(true);
+        QtLLM::Tool tool;
+        tool.setName("probe").setDescription("does nothing");
+        client.registerTool(tool, [](const QJsonObject&) { return QtLLM::toolOk(); });
+
+        TEST_COMPARE(runTurn(client, "a").response, QString("done"));
+        TEST_ASSERT(api.messageBodies.value(0).contains("\"thinking\":{"));
+        TEST_ASSERT(!api.messageBodies.value(1).contains("\"thinking\":{"));   // tool loop without thinking block
+
+        QStringList errors;
+        QObject::connect(&client, &QtLLM::Client::errorOccurred,
+                         [&](const QString& message) { errors.append(message); });
+        client.sendPrompt("b");
+        TEST_ASSERT(spinUntil([&]() { return !errors.isEmpty(); }));
+        TEST_COMPARE(api.messageRequests, 3);   // failed, not resent without thinking
+        TEST_ASSERT(api.messageBodies.value(2).contains("\"thinking\":{"));
+
+        TEST_COMPARE(runTurn(client, "c").response, QString("ok"));
+        TEST_ASSERT(api.messageBodies.value(3).contains("\"thinking\":{"));   // model not blacklisted
     }
 
     // With validation on, a parameter the tool does not have is an error the

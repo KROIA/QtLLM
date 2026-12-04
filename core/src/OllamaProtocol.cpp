@@ -18,6 +18,7 @@ OllamaProtocol::OllamaProtocol(const QUrl& url, QObject* parent)
     , m_transport(new HttpTransport(this))
     , m_modelsTransport(new HttpTransport(this))
     , m_capabilityTransport(new HttpTransport(this))
+    , m_showTransport(new HttpTransport(this))
 {
     // Local generation (esp. loading a large model into memory/VRAM on the
     // first request, or a long prompt with many tool schemas) can easily
@@ -37,6 +38,11 @@ OllamaProtocol::OllamaProtocol(const QUrl& url, QObject* parent)
             this, &OllamaProtocol::onCapabilityReplyReceived);
     connect(m_capabilityTransport, &HttpTransport::errorOccurred,
             this, &OllamaProtocol::onCapabilityTransportError);
+    m_showTransport->setTimeoutMs(10000);
+    connect(m_showTransport, &HttpTransport::replyReceived,
+            this, &OllamaProtocol::onShowReplyReceived);
+    connect(m_showTransport, &HttpTransport::errorOccurred,
+            this, &OllamaProtocol::onShowTransportError);
     connect(m_modelsTransport, &HttpTransport::replyReceived,
             this, &OllamaProtocol::onModelsReplyReceived);
     connect(m_modelsTransport, &HttpTransport::errorOccurred,
@@ -88,9 +94,6 @@ void OllamaProtocol::beginTurn(const QString& userMessage, const QJsonArray& ima
     msg["role"]    = "user";
     msg["content"] = userMessage;
     if (!images.isEmpty()) {
-        // ponytail: sent to whatever model is selected. One without vision
-        // ignores or rejects the pictures; checking /api/show for the
-        // "vision" capability first is the upgrade.
         QJsonArray data;
         for (const QJsonValue& value : images)
             data.append(value.toObject()["data"]);
@@ -115,7 +118,89 @@ void OllamaProtocol::startNewTurn(const QJsonObject& userMessage)
     m_historyLenBeforeTurn = m_history.size();
 
     m_history.append(userMessage);
+
+    if (m_capabilities.contains(capabilityKey(m_model))) {
+        continueTurnStart();
+        return;
+    }
+    m_showKey = capabilityKey(m_model);
+    QUrl showUrl = m_url;
+    showUrl.setPath("/api/show");
+    m_showTransport->post(showUrl, QJsonDocument(QJsonObject{{"model", m_model}})
+                                       .toJson(QJsonDocument::Compact));
+}
+
+void OllamaProtocol::continueTurnStart()
+{
+    if (!m_history.at(m_historyLenBeforeTurn).toObject()["images"].toArray().isEmpty()
+        && !visionAllowed()) {
+        // Sending anyway would have the model answer as if there were no
+        // pictures - or the server reject the request with a vaguer message.
+        failTurn(QStringLiteral("The model \"%1\" cannot see pictures (Ollama does not list "
+                                "\"vision\" among its capabilities). Choose a vision model "
+                                "or send the message without pictures.").arg(m_model));
+        return;
+    }
     sendRequest();
+}
+
+void OllamaProtocol::onShowReplyReceived(const QByteArray& data)
+{
+    if (!m_turnInProgress)
+        return;
+    const QJsonObject root = QJsonDocument::fromJson(data).object();
+    // An unknown model is left uncached; /api/chat reports it properly.
+    if (!root.isEmpty() && !root.contains("error")) {
+        QStringList caps;
+        for (const QJsonValue& cap : root["capabilities"].toArray())
+            caps.append(cap.toString());
+        m_capabilities.insert(m_showKey, caps);
+    }
+    continueTurnStart();
+}
+
+void OllamaProtocol::onShowTransportError(const QString&)
+{
+    // Not cached, so the next turn asks again; this one goes out as before.
+    if (m_turnInProgress)
+        continueTurnStart();
+}
+
+QString OllamaProtocol::capabilityKey(const QString& model) const
+{
+    return m_url.toString() + QLatin1Char('\n') + model;
+}
+
+QStringList OllamaProtocol::modelCapabilities() const
+{
+    return m_capabilities.value(capabilityKey(m_model));
+}
+
+bool OllamaProtocol::visionAllowed() const
+{
+    const QStringList caps = modelCapabilities();
+    return caps.isEmpty() || caps.contains(QStringLiteral("vision"));
+}
+
+QJsonValue OllamaProtocol::thinkValue() const
+{
+    if (m_effort == Effort::Default)
+        return QJsonValue(QJsonValue::Undefined);
+    const bool thinking = modelCapabilities().contains(QStringLiteral("thinking"));
+    // ponytail: level strings recognised by model name - gpt-oss is the only
+    // family taking them (and ignores true/false). Switch to a capability
+    // once Ollama reports one.
+    if (thinking && m_model.contains(QLatin1String("gpt-oss"))) {
+        return m_effort == Effort::Low    ? QStringLiteral("low")
+             : m_effort == Effort::Medium ? QStringLiteral("medium")
+                                          : QStringLiteral("high");
+    }
+    // false is accepted by every model; true is an error on one without "thinking".
+    if (m_effort == Effort::Low)
+        return false;
+    if (thinking)
+        return true;
+    return QJsonValue(QJsonValue::Undefined);
 }
 
 void OllamaProtocol::drainQueue()
@@ -178,6 +263,13 @@ void OllamaProtocol::handleStreamLine(const QByteArray& line)
         return;
     }
     const QJsonObject message = obj["message"].toObject();
+    const QString thinking = message["thinking"].toString();
+    if (!thinking.isEmpty()) {
+        const quint64 cancelCount = m_cancelCount;
+        emit reasoningDelta(thinking);
+        if (cancelCount != m_cancelCount)
+            return;
+    }
     const QString text = message["content"].toString();
     if (!text.isEmpty()) {
         m_streamContent += text;
@@ -196,8 +288,13 @@ void OllamaProtocol::onStreamFinished()
     // A last line without a trailing newline.
     const QByteArray rest = m_streamBuffer.trimmed();
     m_streamBuffer.clear();
-    if (!rest.isEmpty())
+    if (!rest.isEmpty()) {
+        // A reasoningDelta handler may cancel the turn - and start another.
+        const quint64 cancelCount = m_cancelCount;
         handleStreamLine(rest);
+        if (cancelCount != m_cancelCount)
+            return;
+    }
 
     if (!m_streamError.isEmpty()) {
         failTurn(m_streamError);
@@ -222,6 +319,7 @@ bool OllamaProtocol::cancelTurn()
         return false;
     ++m_cancelCount;
     m_transport->abort();
+    m_showTransport->abort();
     m_pendingTurns.clear();
     rollbackFailedTurn();
     emit requestFinished();
@@ -302,8 +400,14 @@ QJsonObject OllamaProtocol::buildRequestBody() const
         messages.append(sysMsg);
     }
 
+    // Pictures from tool results, or from earlier turns with another model,
+    // must not reach a model that cannot see them.
+    const bool vision = visionAllowed();
     for (const QJsonValue& val : m_history) {
-        messages.append(val);
+        QJsonObject message = val.toObject();
+        if (!vision)
+            message.remove("images");
+        messages.append(message);
     }
 
     QJsonObject options;
@@ -316,10 +420,9 @@ QJsonObject OllamaProtocol::buildRequestBody() const
     body["messages"] = messages;
     body["stream"]  = false;
     body["options"] = options;
-    // ponytail: only "low" is mapped (thinking off - accepted by every model);
-    // thinking levels for the models that have them need a capability check first.
-    if (m_effort == Effort::Low)
-        body["think"] = false;
+    const QJsonValue think = thinkValue();
+    if (!think.isUndefined())
+        body["think"] = think;
 
     if (!m_toolSchemas.isEmpty()) {
         QJsonArray tools;
@@ -347,6 +450,15 @@ void OllamaProtocol::onReplyReceived(const QByteArray& data)
     if (root.contains("error")) {
         failTurn(root["error"].toString());
         return;
+    }
+
+    // The thinking text never becomes part of the answer.
+    const QString thinking = root["message"].toObject()["thinking"].toString();
+    if (!thinking.isEmpty()) {
+        const quint64 cancelCount = m_cancelCount;
+        emit reasoningDelta(thinking);
+        if (cancelCount != m_cancelCount)
+            return;
     }
 
     processResponse(root);
@@ -451,9 +563,9 @@ void OllamaProtocol::executeToolCalls(const QJsonArray& toolCalls, const QString
             if (!self || round->generation != m_turnGeneration)
                 return;
             QJsonObject result = handlerResult;
-            // ponytail: images are dropped (the JSON keeps an "images": N note).
-            // Passing them on needs a per-model vision capability check first.
-            toolTakeImages(result);
+            // The content keeps an "images": N note; the pictures go on the
+            // message and buildRequestBody() drops them for a model without vision.
+            const QJsonArray images = toolTakeImages(result);
             emit toolCompleted(toolName, result);
 
             QJsonObject toolResult;
@@ -462,6 +574,12 @@ void OllamaProtocol::executeToolCalls(const QJsonArray& toolCalls, const QString
             toolResult["tool_name"] = toolName;
             toolResult["content"]   = QString::fromUtf8(
                 QJsonDocument(result).toJson(QJsonDocument::Compact));
+            if (!images.isEmpty()) {
+                QJsonArray data;
+                for (const QJsonValue& image : images)
+                    data.append(image.toObject()["data"]);
+                toolResult["images"] = data;
+            }
             complete(toolResult);
         };
 
@@ -610,12 +728,13 @@ void OllamaProtocol::checkNextModelCapability()
 void OllamaProtocol::onCapabilityReplyReceived(const QByteArray& data)
 {
     QJsonObject root = QJsonDocument::fromJson(data).object();
-    for (const QJsonValue& cap : root["capabilities"].toArray()) {
-        if (cap.toString() == QStringLiteral("tools")) {
-            m_toolCapableModels.append(m_capabilityCheckModel);
-            break;
-        }
-    }
+    QStringList caps;
+    for (const QJsonValue& cap : root["capabilities"].toArray())
+        caps.append(cap.toString());
+    if (!root.isEmpty() && !root.contains("error"))
+        m_capabilities.insert(capabilityKey(m_capabilityCheckModel), caps);
+    if (caps.contains(QStringLiteral("tools")))
+        m_toolCapableModels.append(m_capabilityCheckModel);
     checkNextModelCapability();
 }
 

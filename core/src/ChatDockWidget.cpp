@@ -363,6 +363,7 @@ namespace QtLLM
         QWidget* bubble = createMessageBubble(message, true);
         m_messagesLayout->insertWidget(m_messagesLayout->count() - 1, bubble);
         m_userBubbles.append(bubble);
+        m_reasoningLabel = nullptr;
         scrollToBottom();
     }
 
@@ -376,7 +377,71 @@ namespace QtLLM
         }
         QWidget* bubble = createMessageBubble(message, false);
         m_messagesLayout->insertWidget(m_messagesLayout->count() - 1, bubble);
+        m_reasoningLabel = nullptr;
+        m_reasoningText.clear();
         scrollToBottom();
+    }
+
+    void ChatDockWidget::appendReasoningDelta(const QString& text)
+    {
+        if (!m_showReasoning || text.isEmpty())
+            return;
+        if (!m_reasoningLabel) {
+            QWidget* card = new QWidget();
+            QVBoxLayout* cardLayout = new QVBoxLayout(card);
+            cardLayout->setContentsMargins(4, 2, 4, 2);
+            cardLayout->setSpacing(0);
+
+            QToolButton* header = new QToolButton(card);
+            header->setObjectName("qtllm_reasoningHeader");
+            header->setCheckable(true);
+            header->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+            header->setArrowType(Qt::RightArrow);
+            header->setText(tr("Reasoning"));
+            header->setStyleSheet("QToolButton { border: none; color: #666; }");
+
+            QLabel* details = new QLabel(card);
+            details->setObjectName("qtllm_reasoningText");
+            details->setTextFormat(Qt::PlainText);
+            details->setWordWrap(true);
+            details->setTextInteractionFlags(Qt::TextSelectableByMouse);
+            details->setVisible(false);
+            details->setStyleSheet(
+                "background-color: #F4F4F4; border-left: 3px solid #BBB; padding: 6px; color: #555; font-style: italic;");
+
+            connect(header, &QToolButton::toggled, details, [header, details](bool on) {
+                details->setVisible(on);
+                header->setArrowType(on ? Qt::DownArrow : Qt::RightArrow);
+            });
+            cardLayout->addWidget(header, 0, Qt::AlignLeft);
+            cardLayout->addWidget(details);
+
+            // Above the answer, also when its text arrived before this reasoning.
+            int index = m_messagesLayout->count() - 1;
+            for (int i = 0; m_streamLabel && i < index; ++i) {
+                QWidget* widget = m_messagesLayout->itemAt(i)->widget();
+                if (widget && widget->isAncestorOf(m_streamLabel)) {
+                    index = i;
+                    break;
+                }
+            }
+            m_messagesLayout->insertWidget(index, card);
+            m_reasoningLabel = details;
+            m_reasoningText.clear();
+        }
+        m_reasoningText += text;
+        m_reasoningLabel->setText(m_reasoningText);
+        scrollToBottom();
+    }
+
+    void ChatDockWidget::setShowReasoning(bool show)
+    {
+        m_showReasoning = show;
+    }
+
+    bool ChatDockWidget::showReasoning() const
+    {
+        return m_showReasoning;
     }
 
     void ChatDockWidget::appendAssistantDelta(const QString& text)
@@ -408,12 +473,24 @@ namespace QtLLM
     void ChatDockWidget::finishStreamingBubble()
     {
         m_streamRenderTimer.stop();
+        m_reasoningLabel = nullptr;   // the next turn gets its own card
+        m_reasoningText.clear();
         if (!m_streamLabel)
             return;
         renderStreamingBubble();
         m_streamLabel->setObjectName(QString());
         m_streamLabel = nullptr;
         m_streamText.clear();
+    }
+
+    // An interview card still waiting for the user: not answered, not removed.
+    static bool hasOpenInterviewCard(const QWidget* chat)
+    {
+        for (const InterviewWidget* card : chat->findChildren<InterviewWidget*>()) {
+            if (!card->isAnswered() && !card->isHidden())
+                return true;
+        }
+        return false;
     }
 
     InterviewWidget* ChatDockWidget::addInterviewWidget(const QJsonObject& request)
@@ -423,19 +500,29 @@ namespace QtLLM
         card->setProperty("qtllm_interview", true);
         connect(card, &InterviewWidget::finished,
                 this, &ChatDockWidget::interviewFinished);
+        // "Thinking..." would be misleading while the card waits on the user.
+        m_loadingLabel->setVisible(false);
+        connect(card, &InterviewWidget::finished, this, [this]() {
+            m_loadingLabel->setVisible(m_isLoading && !hasOpenInterviewCard(this));
+        });
         m_messagesLayout->insertWidget(m_messagesLayout->count() - 1, card);
         m_autoScroll = true;  // a question demands attention — always reveal it
         scrollToBottom();
         return card;
     }
 
+    void ChatDockWidget::removeInterviewWidget(InterviewWidget* card)
+    {
+        if (!card)
+            return;
+        card->hide();
+        card->deleteLater();
+        m_loadingLabel->setVisible(m_isLoading && !hasOpenInterviewCard(this));
+    }
+
     QJsonObject ChatDockWidget::execInterview(const QJsonObject& request)
     {
         QPointer<InterviewWidget> card(addInterviewWidget(request));
-
-        // "Thinking..." would be misleading while we wait on the user.
-        const bool loadingWasVisible = m_loadingLabel->isVisible();
-        m_loadingLabel->setVisible(false);
 
         QJsonObject result{{"status", "cancelled"}};
         QEventLoop loop;
@@ -446,13 +533,7 @@ namespace QtLLM
                 });
         connect(card, &QObject::destroyed, &loop, &QEventLoop::quit);
 
-        // The dock itself may be torn down while the loop spins (app shutdown);
-        // guard against touching members through a dangling this afterwards.
-        QPointer<ChatDockWidget> self(this);
         loop.exec();
-
-        if (self)
-            m_loadingLabel->setVisible(loadingWasVisible);
         return result;
     }
 
@@ -621,11 +702,14 @@ namespace QtLLM
             setStatusText(tr("Compaction failed: %1").arg(message));
         });
         connect(m_client, &Client::responseDelta, this, &ChatDockWidget::appendAssistantDelta);
+        connect(m_client, &Client::reasoningDelta, this, &ChatDockWidget::appendReasoningDelta);
         // A new request inside the same turn (after a tool call): what follows
         // is a new paragraph of the same answer.
         connect(m_client, &Client::requestStarted, this, [this]() {
             if (m_streamLabel && !m_streamText.isEmpty() && !m_streamText.endsWith("\n\n"))
                 m_streamText += "\n\n";
+            if (m_reasoningLabel && !m_reasoningText.isEmpty() && !m_reasoningText.endsWith("\n\n"))
+                m_reasoningText += "\n\n";
         });
         // A turn that ends without responseReady() (error) leaves the partial
         // answer as it is.

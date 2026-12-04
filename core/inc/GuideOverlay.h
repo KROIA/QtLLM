@@ -63,10 +63,15 @@ struct QT_LLM_API OverlayItem
 // Transparent, mouse-transparent layer over a whole top-level window on which
 // the model points at things. One per window, created on demand. Owner thread only.
 //
-// ponytail: a sibling widget cannot paint over content drawn by a native child
-// (QOpenGLWidget in native mode, embedded native windows). Upgrade path: a
-// frameless, translucent, input-transparent tool window tracking the target's
-// screen geometry.
+// A child widget cannot paint over content drawn by a native child (a widget
+// with WA_NativeWindow or winId(), a QWindow container, QOpenGLWidget in
+// native mode). While the window has one, the overlay and the window's speech
+// bubbles live in frameless, translucent tool windows laid over the window
+// instead (input-transparent for the overlay); they follow its moves, resizes,
+// minimise and hide and stay above it only. Checked when the overlay is
+// created and on every addItem(). Coordinates stay window coordinates.
+// ponytail: Wayland does not let a client position top-level windows, so the
+// fallback lands wherever the compositor puts it there (core/src/OverlayHost.h).
 class QT_LLM_API GuideOverlay : public QWidget
 {
     Q_OBJECT
@@ -153,6 +158,7 @@ private:
     void refreshAnimations();
 
     QList<Entry> m_items;   // paint order
+    QWidget* m_window = nullptr;   // the parent, or the window under the host the overlay moved into
     UiAnchorWatcher* m_watcher = nullptr;
     int m_nextId = 1;
 };

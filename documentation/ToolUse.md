@@ -131,7 +131,7 @@ Notes:
 
 ## Tool handler rules
 
-- Handlers are called **synchronously** on the Qt event loop thread. This is a guarantee — a handler may open a modal dialog or (like `InterviewTool`) spin a local event loop.
+- Handlers are called **synchronously** on the Qt event loop thread. This is a guarantee — a handler may open a modal dialog or spin a local event loop. (The built-in dialog tools and `InterviewTool` do not: they are asynchronous tools, see `Client::registerAsyncTool`.)
 - The return value must be a `QJsonObject`. It is serialised and sent back to the LLM as the tool result.
 - Long-running work (file I/O, network calls, database queries) should be offloaded and the result delivered asynchronously; keep the handler itself non-blocking.
 - A handler that throws does **not** crash the process: the exception is caught by the protocol layer and converted to `{"status":"error","message":"Internal error: <what>"}` with `is_error` set; the conversation continues.

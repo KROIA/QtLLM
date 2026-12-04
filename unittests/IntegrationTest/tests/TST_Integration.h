@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 
 #include "UnitTest.h"
 #include "QtLLM.h"
@@ -30,6 +31,8 @@ public:
         ADD_TEST(TST_Integration::testModelWritesAScript);
 #endif
         ADD_TEST(TST_Integration::testPromptWithPicture);
+        ADD_TEST(TST_Integration::testStrictBuiltinToolsAccepted);
+        ADD_TEST(TST_Integration::testStrictAppToolAccepted);
     }
 
 private:
@@ -343,6 +346,157 @@ private:
         TEST_ASSERT_M(!receivedText.isEmpty(), "Expected non-empty final response");
         std::cout << "  Tool was invoked: " << (toolWasCalled ? "yes" : "no") << "\n";
         std::cout << "  Response: " << receivedText.toStdString() << "\n";
+    }
+
+    // Sends tools with "strict": true in one cheap request. Returns the API
+    // error message, empty when the request was accepted.
+    static QString sendWithStrictTools(const QList<QtLLM::Tool>& tools)
+    {
+        const QString apiKey  = QString::fromUtf8(qgetenv("ANTHROPIC_FOUNDRY_API_KEY"));
+        const QString baseUrl = QString::fromUtf8(qgetenv("ANTHROPIC_FOUNDRY_BASE_URL"));
+
+        QtLLM::Client client(apiKey, baseUrl + "/v1/messages");
+        client.setMaxTokens(64);
+        client.setSystemPrompt("Reply with the single word OK. Do not use any tool.");
+        for (QtLLM::Tool tool : tools) {
+            tool.setStrict(true);
+            client.registerTool(tool, [](const QJsonObject&) { return QtLLM::toolOk(); });
+        }
+
+        QEventLoop loop;
+        QString text, error;
+        QObject::connect(&client, &QtLLM::Client::responseReady, [&](const QString& t) { text = t; loop.quit(); });
+        QObject::connect(&client, &QtLLM::Client::errorOccurred, [&](const QString& m) { error = m; loop.quit(); });
+        QTimer::singleShot(60000, &loop, &QEventLoop::quit);
+        client.sendPrompt("Say OK.");
+        loop.exec();
+
+        if (!error.isEmpty()) {
+            std::cout << "  Strict request rejected: " << error.toStdString() << "\n";
+            for (const QtLLM::Tool& tool : tools) {
+                QtLLM::Tool strict = tool;
+                std::cout << "  Sent " << tool.name().toStdString() << ": "
+                          << QJsonDocument(strict.setStrict(true).toApiObject()["input_schema"].toObject())
+                                 .toJson(QJsonDocument::Compact).toStdString() << "\n";
+            }
+        } else {
+            std::cout << "  Response: " << text.toStdString() << "\n";
+        }
+        return error;
+    }
+
+    // QL-27: every built-in tool, sent with strict mode, must be accepted.
+    TEST_FUNCTION(testStrictBuiltinToolsAccepted)
+    {
+        TEST_START;
+
+        if (qgetenv("ANTHROPIC_FOUNDRY_API_KEY").isEmpty() || qgetenv("ANTHROPIC_FOUNDRY_BASE_URL").isEmpty()) {
+            std::cout << "  Skipping: env var not set\n";
+            return;
+        }
+
+        QtLLM::Client source(QString::fromUtf8(qgetenv("ANTHROPIC_FOUNDRY_API_KEY")),
+                             QString::fromUtf8(qgetenv("ANTHROPIC_FOUNDRY_BASE_URL")) + "/v1/messages");
+        QtLLM::BuiltinTools::registerTools(&source, QtLLM::BuiltinTools::allTools());
+
+        QList<QtLLM::Tool> tools;
+        for (const QtLLM::Tool& tool : source.registeredTools()) {
+            if (tool.name() != QtLLM::InterviewTool::name()) {
+                tools.append(tool);
+                continue;
+            }
+            // Registered through the raw-schema overload, so its Tool carries
+            // no parameters; rebuild it from the schema to send it strict.
+            QtLLM::Tool interview;
+            interview.setName(tool.name()).setDescription(tool.description());
+            const QJsonObject schema = QtLLM::InterviewTool::parameterSchema();
+            const QJsonObject props = schema["properties"].toObject();
+            for (auto it = props.begin(); it != props.end(); ++it)
+                interview.addRawParameter(it.key(), it.value().toObject(),
+                                          schema["required"].toArray().contains(it.key()));
+            tools.append(interview);
+        }
+        std::cout << "  Built-in tools: " << tools.size() << "\n";
+
+        // The API allows at most 16 union-typed (nullable) parameters per
+        // request across all strict tools, so send them in batches under it.
+        std::function<int(const QJsonValue&)> unions = [&](const QJsonValue& v) {
+            int n = 0;
+            const QJsonObject o = v.toObject();
+            if (o.value("type").isArray() || o.contains("anyOf"))
+                ++n;
+            for (auto it = o.begin(); it != o.end(); ++it) {
+                if (it.value().isObject())
+                    n += unions(it.value());
+                for (const QJsonValue& e : it.value().toArray())
+                    n += unions(e);
+            }
+            return n;
+        };
+        QList<QList<QtLLM::Tool>> batches{{}};
+        int inBatch = 0;
+        for (const QtLLM::Tool& tool : tools) {
+            QtLLM::Tool strict = tool;
+            const int n = unions(strict.setStrict(true).toApiObject()["input_schema"]);
+            TEST_ASSERT_M(n <= 16, (tool.name() + " alone has more than 16 nullable parameters").toStdString().c_str());
+            if (inBatch + n > 16) {
+                batches.append(QList<QtLLM::Tool>());
+                inBatch = 0;
+            }
+            batches.last().append(tool);
+            inBatch += n;
+        }
+        std::cout << "  Batches: " << batches.size() << "\n";
+
+        for (const QList<QtLLM::Tool>& batch : batches) {
+            const QString error = sendWithStrictTools(batch);
+            TEST_ASSERT_M(error.isEmpty(), ("strict built-in tools rejected: " + error).toStdString().c_str());
+        }
+    }
+
+    // QL-27: one app tool using every schema feature Tool offers.
+    TEST_FUNCTION(testStrictAppToolAccepted)
+    {
+        TEST_START;
+
+        if (qgetenv("ANTHROPIC_FOUNDRY_API_KEY").isEmpty() || qgetenv("ANTHROPIC_FOUNDRY_BASE_URL").isEmpty()) {
+            std::cout << "  Skipping: env var not set\n";
+            return;
+        }
+
+        QtLLM::Tool address;
+        address.addParameter("street", "string", "Street and number.", true)
+               .addParameter("zip", "string", "Postal code.")
+               .addEnumParameter("country", {"CH", "DE", "AT"}, "Country code.", true);
+
+        QtLLM::Tool line;
+        line.addParameter("article", "string", "Article name.", true)
+            .addParameter("units", "integer", "Units.", true);
+
+        QtLLM::Tool order;
+        order.setName("create_order")
+             .setDescription("Creates a customer order.")
+             .addParameter("customer", "string", "Customer name.", true)
+             .addParameter("channel", "string", "Sales channel.", false, {"web", "phone"})
+             .addEnumParameter("priority", {"low", "normal", "high"}, "Priority.", true)
+             .addEnumParameter("carrier", {"post", "dhl"}, "Carrier.")
+             .addParameter("discount", "number", "Discount in percent.", true)
+             .setRange("discount", 0, 50)
+             .addParameter("copies", "integer", "Printed copies.")
+             .setRange("copies", 1, 5)
+             .setDefault("copies", 1)
+             .addParameter("gift", "boolean", "Gift wrapping.")
+             .addArrayParameter("tags", "string", "Free tags.")
+             .addArrayParameter("lines", line.parameterSchema(), "Order lines.", true)
+             .addObjectParameter("shipTo", address, "Delivery address.", true)
+             .addObjectParameter("billTo", address, "Billing address, when it differs.")
+             .addRawParameter("deliveryDate",
+                              QJsonObject{{"type", "string"}, {"format", "date"},
+                                          {"description", "Requested delivery date."}})
+             .addExample(QJsonObject{{"customer", "ACME"}, {"priority", "normal"}});
+
+        const QString error = sendWithStrictTools({order});
+        TEST_ASSERT_M(error.isEmpty(), ("strict app tool rejected: " + error).toStdString().c_str());
     }
 
 };

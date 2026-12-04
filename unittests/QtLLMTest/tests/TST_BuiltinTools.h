@@ -3,6 +3,20 @@
 #include "UnitTest.h"
 #include "QtLLM.h"
 #include <QSet>
+#include <QEventLoop>
+#include <QTimer>
+#include <functional>
+#ifdef UNITTEST_GUI_ENABLED
+#include "FakeApi.h"
+#include <QAbstractButton>
+#include <QApplication>
+#include <QCheckBox>
+#include <QDir>
+#include <QFile>
+#include <QMessageBox>
+#include <QPointer>
+#include <QThread>
+#endif
 
 
 // Tests for the predefined out-of-the-box tools (BuiltinTools enum +
@@ -22,6 +36,15 @@ public:
         ADD_TEST(TST_BuiltinTools::testEnableDisableBuiltin);
         ADD_TEST(TST_BuiltinTools::testNullClientSafe);
         ADD_TEST(TST_BuiltinTools::testRepeatingTaskRegistersThree);
+        ADD_TEST(TST_BuiltinTools::testCancelHookOnPlainCallTool);
+#ifdef UNITTEST_GUI_ENABLED
+        ADD_TEST(TST_BuiltinTools::testMessageBoxAnswersWhenClosed);
+        ADD_TEST(TST_BuiltinTools::testConsentDeclineKeepsResult);
+        ADD_TEST(TST_BuiltinTools::testCancelClosesDialog);
+        ADD_TEST(TST_BuiltinTools::testDialogParentDeletedFinishesCall);
+        // Last: allows file writes for the rest of the process.
+        ADD_TEST(TST_BuiltinTools::testConsentBoxesQueueBehindOne);
+#endif
     }
 
 private:
@@ -155,6 +178,252 @@ private:
         TEST_ASSERT(names.contains("cancel_repeating_task"));
         TEST_ASSERT(names.contains("list_repeating_tasks"));
     }
+
+    static bool spinUntil(const std::function<bool()>& condition, int timeoutMs = 5000)
+    {
+        QEventLoop loop;
+        QTimer poll;
+        QObject::connect(&poll, &QTimer::timeout, [&]() {
+            if (condition())
+                loop.quit();
+        });
+        poll.start(10);
+        QTimer::singleShot(timeoutMs, &loop, &QEventLoop::quit);
+        if (!condition())
+            loop.exec();
+        return condition();
+    }
+
+    // ToolCompletion::onCancelled() for a call made with callTool(), outside
+    // any turn: cancelRequest() leaves it alone, the timeout and the client's
+    // destruction drop it.
+    TEST_FUNCTION(testCancelHookOnPlainCallTool)
+    {
+        TEST_START;
+
+        QtLLM::ToolCompletion timedOut, orphaned;
+        int timedOutCalls = 0;
+        int orphanedCalls = 0;
+        {
+            QtLLM::Client client("fake_key");
+            QtLLM::Tool shortTool;
+            shortTool.setName("short_wait").setDescription("never answers").setTimeoutMs(100);
+            client.registerAsyncTool(shortTool, [&](const QJsonObject&, QtLLM::ToolCompletion done) {
+                timedOut = done;
+                done.onCancelled([&timedOutCalls]() { ++timedOutCalls; });
+            });
+            QtLLM::Tool longTool;
+            longTool.setName("long_wait").setDescription("never answers").setTimeoutMs(60000);
+            client.registerAsyncTool(longTool, [&](const QJsonObject&, QtLLM::ToolCompletion done) {
+                orphaned = done;
+                done.onCancelled([&orphanedCalls]() { ++orphanedCalls; });
+            });
+
+            QJsonObject result;
+            client.callTool("short_wait", QJsonObject(), [&](const QJsonObject& r) { result = r; });
+            client.callTool("long_wait", QJsonObject(), [](const QJsonObject&) {});
+            client.cancelRequest();                    // no turn: the calls are not part of one
+            TEST_COMPARE(timedOutCalls, 0);
+            TEST_ASSERT(!timedOut.isFinished());
+
+            TEST_ASSERT(spinUntil([&]() { return !result.isEmpty(); }));
+            TEST_COMPARE(timedOutCalls, 1);
+            TEST_ASSERT(result["message"].toString().contains("did not answer"));
+            timedOut.finish(QtLLM::toolOk());          // too late: no second callback
+            TEST_COMPARE(timedOutCalls, 1);
+
+            int late = 0;
+            timedOut.onCancelled([&late]() { ++late; });   // registered after the drop: at once
+            TEST_COMPARE(late, 1);
+            TEST_COMPARE(orphanedCalls, 0);
+        }
+        TEST_COMPARE(orphanedCalls, 1);                // the client's destruction dropped it
+        TEST_ASSERT(orphaned.isFinished());
+        orphaned.finish(QtLLM::toolOk());              // harmless after the client is gone
+    }
+
+#ifdef UNITTEST_GUI_ENABLED
+
+    // Deepest event-loop level seen while spinning for a moment. spinUntil()
+    // checks its condition outside its loop as well, hence the maximum.
+    static int deepestLoopLevel()
+    {
+        int deepest = 0;
+        spinUntil([&deepest]() {
+            deepest = qMax(deepest, QThread::currentThread()->loopLevel());
+            return false;
+        }, 100);
+        return deepest;
+    }
+
+    template <typename T>
+    static T* visibleTopLevel()
+    {
+        for (QWidget* widget : QApplication::topLevelWidgets()) {
+            T* typed = qobject_cast<T*>(widget);
+            if (typed && typed->isVisible())
+                return typed;
+        }
+        return nullptr;
+    }
+
+    // A regression back to exec() would hold callTool() until the box closes;
+    // this closes it after a while so the test fails instead of hanging.
+    static void rejectMessageBoxLater(QObject* context)
+    {
+        QTimer::singleShot(5000, context, []() {
+            if (QMessageBox* box = visibleTopLevel<QMessageBox>())
+                box->reject();
+        });
+    }
+
+    // The tool returns at once with the box open, no nested event loop runs
+    // while it waits, and the answer arrives when the box is closed.
+    TEST_FUNCTION(testMessageBoxAnswersWhenClosed)
+    {
+        TEST_START;
+
+        QtLLM::Client client("fake_key");
+        QtLLM::BuiltinTools::registerTool(&client, QtLLM::BuiltinTool::MessageBox);
+        rejectMessageBoxLater(&client);
+
+        const int spinLevel = deepestLoopLevel();   // no dialog open yet
+        QJsonObject result;
+        bool answered = false;
+        client.callTool("show_message", QJsonObject{{"type", "question"}, {"message", "Proceed?"}},
+                        [&](const QJsonObject& r) { result = r; answered = true; });
+
+        QMessageBox* box = visibleTopLevel<QMessageBox>();
+        TEST_ASSERT(box != nullptr);
+        TEST_ASSERT(!answered);
+        TEST_ASSERT(deepestLoopLevel() <= spinLevel);  // no loop nested for the open dialog
+        TEST_ASSERT(!answered);
+
+        box->button(QMessageBox::Yes)->click();
+        TEST_ASSERT(spinUntil([&]() { return answered; }));
+        TEST_COMPARE(result["status"].toString(), QString("ok"));
+        TEST_COMPARE(result["answer"].toString(), QString("yes"));
+    }
+
+    TEST_FUNCTION(testConsentDeclineKeepsResult)
+    {
+        TEST_START;
+
+        QtLLM::Client client("fake_key");
+        QtLLM::BuiltinTools::registerTool(&client, QtLLM::BuiltinTool::ListDirectory);
+        rejectMessageBoxLater(&client);
+
+        QJsonObject result;
+        bool answered = false;
+        client.callTool("list_directory", QJsonObject{{"path", QDir::tempPath()}},
+                        [&](const QJsonObject& r) { result = r; answered = true; });
+
+        QMessageBox* box = visibleTopLevel<QMessageBox>();
+        TEST_ASSERT(box != nullptr);
+        TEST_ASSERT(!answered);
+        box->button(QMessageBox::No)->click();
+        TEST_ASSERT(spinUntil([&]() { return answered; }));
+        TEST_COMPARE(result["status"].toString(), QString("error"));
+        TEST_COMPARE(result["message"].toString(), QString("user declined"));
+        TEST_COMPARE(result["reason"].toString(), QString("consent_denied"));
+        TEST_ASSERT(!result.contains("entries"));
+    }
+
+    // Client::cancelRequest() while the model waits on a dialog closes it.
+    TEST_FUNCTION(testCancelClosesDialog)
+    {
+        TEST_START;
+
+        FakeApi api;
+        api.replies.enqueue(FakeApi::toolUseReply(
+            "show_message", QJsonObject{{"type", "question"}, {"message", "Proceed?"}}));
+        api.replies.enqueue(FakeApi::textReply("unused"));
+
+        QtLLM::Client client("key", api.url());
+        QtLLM::BuiltinTools::registerTool(&client, QtLLM::BuiltinTool::MessageBox);
+        rejectMessageBoxLater(&client);
+
+        client.sendPrompt("go");
+        QPointer<QMessageBox> box;
+        TEST_ASSERT(spinUntil([&]() { box = visibleTopLevel<QMessageBox>(); return !box.isNull(); }));
+        TEST_ASSERT(client.isBusy());
+
+        client.cancelRequest();
+        TEST_ASSERT(box.isNull() || !box->isVisible());
+        TEST_ASSERT(spinUntil([&]() { return box.isNull(); }));
+        TEST_ASSERT(!client.isBusy());
+        spinUntil([]() { return false; }, 100);
+        TEST_COMPARE(api.messageRequests, 1);          // nothing was sent for the closed box
+    }
+
+    // The dialog parent deleted while a dialog is open: the dialog dies
+    // without finished(), the call still ends - cancelled, or declined for a
+    // consent box.
+    TEST_FUNCTION(testDialogParentDeletedFinishesCall)
+    {
+        TEST_START;
+
+        QtLLM::Client client("fake_key");
+        QWidget* window = new QWidget;
+        QtLLM::BuiltinTools::Context context;
+        context.dialogParent = window;
+        QtLLM::BuiltinTools::registerTools(&client,
+            {QtLLM::BuiltinTool::MessageBox, QtLLM::BuiltinTool::ListDirectory}, context);
+
+        QJsonObject question, listing;
+        client.callTool("show_message", QJsonObject{{"type", "question"}, {"message", "Proceed?"}},
+                        [&](const QJsonObject& r) { question = r; });
+        client.callTool("list_directory", QJsonObject{{"path", QDir::tempPath()}},
+                        [&](const QJsonObject& r) { listing = r; });
+        TEST_COMPARE(window->findChildren<QMessageBox*>().size(), 2);
+        TEST_ASSERT(question.isEmpty() && listing.isEmpty());
+
+        delete window;
+        TEST_ASSERT(spinUntil([&]() { return !question.isEmpty() && !listing.isEmpty(); }));
+        TEST_COMPARE(question["status"].toString(), QString("cancelled"));
+        TEST_COMPARE(listing["status"].toString(), QString("error"));
+        TEST_COMPARE(listing["reason"].toString(), QString("consent_denied"));
+    }
+
+    // Parallel filesystem calls ask one after another: one box at a time, and
+    // "allow for the session" in it answers the calls waiting behind it.
+    TEST_FUNCTION(testConsentBoxesQueueBehindOne)
+    {
+        TEST_START;
+
+        QtLLM::Client client("fake_key");
+        QtLLM::BuiltinTools::registerTool(&client, QtLLM::BuiltinTool::WriteTextFile);
+        rejectMessageBoxLater(&client);
+
+        const QString pathA = QDir::tempPath() + "/qtllm_consent_queue_a.txt";
+        const QString pathB = QDir::tempPath() + "/qtllm_consent_queue_b.txt";
+        QJsonObject resultA, resultB;
+        client.callTool("write_text_file", QJsonObject{{"path", pathA}, {"content", "a"}},
+                        [&](const QJsonObject& r) { resultA = r; });
+        client.callTool("write_text_file", QJsonObject{{"path", pathB}, {"content", "b"}},
+                        [&](const QJsonObject& r) { resultB = r; });
+
+        int open = 0;
+        for (QWidget* widget : QApplication::topLevelWidgets()) {
+            if (qobject_cast<QMessageBox*>(widget) && widget->isVisible())
+                ++open;
+        }
+        TEST_COMPARE(open, 1);                         // the second call waits behind the first box
+
+        QMessageBox* box = visibleTopLevel<QMessageBox>();
+        TEST_ASSERT(box != nullptr);
+        TEST_ASSERT(box->checkBox() != nullptr);
+        box->checkBox()->setChecked(true);
+        box->button(QMessageBox::Yes)->click();
+
+        TEST_ASSERT(spinUntil([&]() { return !resultA.isEmpty() && !resultB.isEmpty(); }));
+        TEST_COMPARE(resultA["status"].toString(), QString("ok"));
+        TEST_COMPARE(resultB["status"].toString(), QString("ok"));   // answered by the session choice
+        TEST_ASSERT(visibleTopLevel<QMessageBox>() == nullptr);      // no second box
+        QFile::remove(pathA);
+        QFile::remove(pathB);
+    }
+#endif
 };
 
 TEST_INSTANTIATE(TST_BuiltinTools);

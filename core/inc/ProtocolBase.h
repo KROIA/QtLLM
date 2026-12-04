@@ -51,6 +51,10 @@ public:
     // only when complete. On by default; responseReady() is unaffected.
     virtual void setStreamingEnabled(bool enabled) { m_streamingEnabled = enabled; }
     bool streamingEnabled() const { return m_streamingEnabled; }
+    // Ask for a readable summary of the model's reasoning (reasoningDelta).
+    // Off by default (it can cost tokens); providers without one ignore it.
+    virtual void setReasoningSummaries(bool enabled) { m_reasoningSummaries = enabled; }
+    bool reasoningSummaries() const { return m_reasoningSummaries; }
     // Schemas must be in the format expected by the active provider (Claude or OpenAI); Client::syncToolsToProtocol picks the correct format.
     virtual void setTools(const QList<QJsonObject>& toolSchemas,
                           const QMap<QString, ToolCallHandler>& handlers) = 0;
@@ -113,6 +117,9 @@ signals:
     // A piece of answer text as it arrives. Text written before a tool call is
     // streamed too; responseReady() still carries the final answer in full.
     void responseDelta(const QString& text);
+    // A piece of the model's reasoning, before the answer it leads to. A
+    // provider that does not stream sends each response's reasoning at once.
+    void reasoningDelta(const QString& text);
     void toolInvoked(const QString& toolName, const QJsonObject& input);
     void toolCompleted(const QString& toolName, const QJsonObject& result);
     void errorOccurred(const QString& message);
@@ -128,6 +135,7 @@ signals:
 protected:
     Effort m_effort = Effort::Default;
     bool   m_streamingEnabled = true;
+    bool   m_reasoningSummaries = false;
     bool   m_parallelToolCalls = true;
     // Incremented by every cancelTurn(). A loop that works through data it has
     // already received (stream parsing) remembers it and stops when it changes:

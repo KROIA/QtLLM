@@ -432,7 +432,14 @@ static bool prepareObject(const QJsonObject& schema, QJsonObject& obj,
 
     // Strict schemas express "optional" as required-but-nullable
     auto nullable = [&](const QString& name) {
-        return schemaTypes(properties[name].toObject()).contains(QStringLiteral("null"));
+        const QJsonObject prop = properties[name].toObject();
+        if (schemaTypes(prop).contains(QStringLiteral("null")))
+            return true;
+        // strictSchema() makes optional enums nullable as anyOf [enum, {type: null}]
+        for (const QJsonValue& branch : prop["anyOf"].toArray())
+            if (schemaTypes(branch.toObject()).contains(QStringLiteral("null")))
+                return true;
+        return false;
     };
 
     if (pass.repair) {
@@ -532,8 +539,11 @@ QJsonObject Tool::normalizeEnumCase(const QJsonObject& parameterSchema,
 static QJsonObject strictSchema(QJsonObject schema)
 {
     QStringList notes;
-    for (const char* key : {"minimum", "maximum", "default"}) {
+    // Strict mode rejects these (live API, QL-27); minItems only allows 0 or 1
+    for (const char* key : {"minimum", "maximum", "default", "maxItems", "minItems"}) {
         const QString name = QLatin1String(key);
+        if (name == QLatin1String("minItems") && schema.value(name).toInt() <= 1)
+            continue;
         if (schema.contains(name)) {
             notes.append(QString("%1: %2").arg(name, jsonText(schema[name])));
             schema.remove(name);
@@ -545,21 +555,26 @@ static QJsonObject strictSchema(QJsonObject schema)
                                 + '(' + notes.join(QStringLiteral(", ")) + ')';
     }
 
-    if (schema["items"].isObject())
-        schema["items"] = strictSchema(schema["items"].toObject());
+    // value(), not operator[]: the non-const operator[] inserts a null key
+    if (schema.value("items").isObject())
+        schema["items"] = strictSchema(schema.value("items").toObject());
 
     if (!schemaTypes(schema).contains(QStringLiteral("object")) && !schema.contains("properties"))
         return schema;
 
-    const QJsonObject properties = schema["properties"].toObject();
-    const QJsonArray required = schema["required"].toArray();
+    const QJsonObject properties = schema.value("properties").toObject();
+    const QJsonArray required = schema.value("required").toArray();
     QJsonObject strictProperties;
     QJsonArray allRequired;
     for (auto it = properties.begin(); it != properties.end(); ++it) {
         QJsonObject prop = strictSchema(it.value().toObject());
         if (!required.contains(it.key())) {
-            const QJsonValue type = prop["type"];
-            if (type.isString()) {
+            const QJsonValue type = prop.value("type");
+            if (prop.contains("enum")) {
+                // An enum next to a type list is rejected ("Enum value does
+                // not match declared type"), so the null goes in a branch
+                prop = QJsonObject{{"anyOf", QJsonArray{prop, QJsonObject{{"type", "null"}}}}};
+            } else if (type.isString()) {
                 prop["type"] = QJsonArray{type, "null"};
             } else if (type.isArray()) {
                 QJsonArray types = type.toArray();
@@ -568,13 +583,6 @@ static QJsonObject strictSchema(QJsonObject schema)
                 prop["type"] = types;
             } else {
                 prop = QJsonObject{{"anyOf", QJsonArray{prop, QJsonObject{{"type", "null"}}}}};
-            }
-            // The enum would otherwise still rule the null out
-            if (prop.contains("enum")) {
-                QJsonArray values = prop["enum"].toArray();
-                if (!values.contains(QJsonValue()))
-                    values.append(QJsonValue());
-                prop["enum"] = values;
             }
         }
         strictProperties[it.key()] = prop;

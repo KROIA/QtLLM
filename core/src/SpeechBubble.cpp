@@ -1,5 +1,6 @@
 #include "SpeechBubble.h"
 #include "GuideOverlay.h"
+#include "OverlayHost.h"
 
 #include <QAbstractItemView>
 #include <QAbstractScrollArea>
@@ -100,6 +101,7 @@ void SpeechBubble::init(QWidget* window, const QString& text, const QString& tit
     setObjectName("qtllm_speechBubble");
     // GuideOverlay keeps widgets with this property above itself.
     setProperty("qtllm_aboveOverlay", true);
+    m_window = window;
     m_placement = placement;
     m_number = number;
 
@@ -167,6 +169,7 @@ void SpeechBubble::init(QWidget* window, const QString& text, const QString& tit
         window->installEventFilter(this);
         m_watcher = new UiAnchorWatcher(window, this);
         connect(m_watcher, &UiAnchorWatcher::changed, this, [this]() { reposition(); });
+        OverlayHost::relocate(window);
     }
 }
 
@@ -238,7 +241,7 @@ UiAnchor SpeechBubble::anchor() const
 
 void SpeechBubble::setTarget(const UiAnchor& target)
 {
-    QWidget* window = parentWidget();
+    QWidget* window = m_window;
     if (target.widget && target.widget->window() != window)
         return;
     disconnect(m_targetDestroyed);
@@ -290,7 +293,7 @@ QRect SpeechBubble::targetRect() const
 {
     if (m_anchor.widget)
     {
-        const UiAnchorPlace place = m_anchor.place(parentWidget());
+        const UiAnchorPlace place = m_anchor.place(m_window);
         return place.isShown() ? place.rect : QRect();
     }
     return QRect(m_point, QSize(1, 1));
@@ -303,7 +306,7 @@ QRect SpeechBubble::viewArea() const
 
 void SpeechBubble::reposition()
 {
-    QWidget* window = parentWidget();
+    QWidget* window = m_window;
     if (!window || m_closed || m_box.isEmpty())
         return;
     const QRect area = windowArea();
@@ -375,7 +378,7 @@ bool SpeechBubble::eventFilter(QObject* watched, QEvent* event)
     {
     case QEvent::Resize:
         // The window's width caps the bubble's width.
-        if (watched == parentWidget())
+        if (watched == m_window)
             updateContent();
         break;
     default:
@@ -460,8 +463,8 @@ void SpeechBubble::updateContent()
     if (m_footer)
         width = qMax(width, m_footer->sizeHint().width());
     width = qBound(kMinWidth, width + margins.left() + margins.right(), kMaxWidth);
-    if (parentWidget())
-        width = qMax(60, qMin(width, parentWidget()->width() - 2 * kMargin));
+    if (m_window)
+        width = qMax(60, qMin(width, m_window->width() - 2 * kMargin));
 
     m_layout->invalidate();
     int height = m_layout->totalHeightForWidth(width);
@@ -474,7 +477,7 @@ void SpeechBubble::updateContent()
 
 QRect SpeechBubble::windowArea() const
 {
-    return parentWidget() ? parentWidget()->rect().adjusted(kMargin, kMargin, -kMargin, -kMargin) : QRect();
+    return m_window ? m_window->rect().adjusted(kMargin, kMargin, -kMargin, -kMargin) : QRect();
 }
 
 QRect SpeechBubble::placeBox(const QSize& size, const QRect& area) const
@@ -622,6 +625,9 @@ void SpeechBubble::applyGeometry()
     setMask(region);
     show();
     update();
+    // A hosted bubble: the host's input mask follows the shape.
+    if (OverlayHost* host = qobject_cast<OverlayHost*>(parentWidget()))
+        host->sync();
 }
 
 // ------------------------------------------------------------------ BubbleManager

@@ -11,14 +11,15 @@ class ChatDockWidget;
 
 // LLM tool that lets the model interview the user: it opens an interactive
 // card inside the chat (single-select, multi-select, or free-text answers)
-// and blocks the tool call until the user submits — the same interaction
-// pattern as Claude Code's AskUserQuestion tool in its CLI.
+// and the tool call waits until the user submits or skips — the same
+// interaction pattern as Claude Code's AskUserQuestion tool in its CLI.
 //
 // Usage:
 //   QtLLM::InterviewTool::registerOn(&client, chatDock);
 //
-// The handler runs on the GUI thread and spins a local event loop
-// (like QDialog::exec) while waiting, so the UI stays responsive.
+// Registered as an asynchronous tool (Client::registerAsyncTool): no nested
+// event loop while waiting. Client::cancelRequest() removes the open card
+// and the call ends as {"status":"cancelled"}.
 class QT_LLM_API InterviewTool
 {
 public:
