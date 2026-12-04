@@ -117,6 +117,24 @@ struct FakeApi
         return reply("end_turn", QJsonArray{QJsonObject{{"type", "text"}, {"text", text}}});
     }
 
+    static QJsonObject compactionBlock(const QString& summary, const QString& signature = "sig-1")
+    {
+        return QJsonObject{{"type", "compaction"}, {"content", summary}, {"signature", signature}};
+    }
+
+    // A server-side compaction answer: one compaction block, its tokens
+    // reported per iteration only (the top-level counters are 0).
+    static QByteArray compactionReply(const QString& summary, const QString& signature = "sig-1")
+    {
+        return QJsonDocument(QJsonObject{
+            {"stop_reason", "compaction"},
+            {"content", QJsonArray{compactionBlock(summary, signature)}},
+            {"usage", QJsonObject{{"input_tokens", 0}, {"output_tokens", 0},
+                                  {"iterations", QJsonArray{QJsonObject{{"type", "compaction"},
+                                      {"input_tokens", 100}, {"output_tokens", 20}}}}}}})
+            .toJson(QJsonDocument::Compact);
+    }
+
     static QByteArray toolUseReply(const QString& toolName, const QJsonObject& input,
                                    const QString& id = "t1")
     {

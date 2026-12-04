@@ -1,5 +1,6 @@
 #include "ClaudeContextInfoProvider.h"
 #include "HttpTransport.h"
+#include "ClaudeProtocol.h"
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTimer>
@@ -126,6 +127,8 @@ namespace QtLLM
         if (!auth.first.isEmpty())
             headers.append(auth);
         headers.append({QByteArray("anthropic-version"), QByteArray("2023-06-01")});
+        if (ClaudeProtocol::startsWithCompaction(messages))
+            headers.append({QByteArray("anthropic-beta"), ClaudeProtocol::compactionBeta()});
         m_countTransport->post(url, QJsonDocument(body).toJson(QJsonDocument::Compact), headers);
     }
 

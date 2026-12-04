@@ -256,6 +256,7 @@ private:
         api.replies.enqueue(FakeApi::textReply("three"));
 
         QtLLM::Client client("key", api.url());
+        client.setModel("claude-haiku-4-5");   // client-side summary; server-side: TST_ServerCompaction
         client.setSystemPrompt("PROMPT-A");
         runTurn(client, "q1");
         client.setSystemPrompt("PROMPT-B");

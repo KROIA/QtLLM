@@ -393,6 +393,8 @@ private:
         if (bubble && container->layout())
             TEST_ASSERT(container->layout()->indexOf(card) < container->layout()->indexOf(bubble));
 
+        // A widget inserted into a shown layout is shown by a queued event.
+        TEST_ASSERT(UnitTest::Gui::waitFor([&]() { return header->isVisible(); }, 2000));
         TEST_ASSERT(UnitTest::Gui::click(header));
         TEST_ASSERT(UnitTest::Gui::waitFor([&]() { return text->isVisible(); }, 2000));
 
@@ -409,7 +411,7 @@ private:
 
         FakeApi api;
         api.replies.enqueue(FakeApi::textReply("an answer"));
-        api.replies.enqueue(FakeApi::textReply("SUMMARY"));
+        api.replies.enqueue(FakeApi::compactionReply("SUMMARY"));
         QtLLM::Client client("key", api.url());
         QtLLM::ChatDockWidget dock;
         dock.setClient(&client);

@@ -53,6 +53,20 @@ public:
     void fetchModels() override;
     QJsonArray conversationMessages() const override;
 
+    // Server-side compaction (Claude API / Foundry, beta "compact-2026-09-04"):
+    // one request that turns the whole history into a single compaction block.
+    // Where the API writes none (model, endpoint, a refusal, an empty answer),
+    // the same turn goes on as a client-side summary: `fallbackPrompt` is sent
+    // as a user message, the history keeps it and the answer. responseReady()
+    // carries the summary text either way; compactedOnServer() then tells
+    // whether the history already is the compacted one. Between turns only.
+    void beginCompaction(const QString& fallbackPrompt);
+    bool compactedOnServer() const { return m_compactedOnServer; }
+    // Messages that start with a compaction block need the beta header on
+    // every request that carries them (count_tokens too).
+    static bool startsWithCompaction(const QJsonArray& messages);
+    static QByteArray compactionBeta() { return QByteArrayLiteral("compact-2026-09-04"); }
+
 private slots:
     void onReplyReceived(const QByteArray& data);
     void onTransportError(const QString& message);
@@ -63,6 +77,8 @@ private slots:
 
 private:
     void        startNewTurn(const QJsonObject& userMessage);
+    // Appends a user message, with a due system prompt update in front.
+    void        appendUserMessage(const QJsonObject& userMessage);
     void        sendRequest();
     void        drainQueue();
     QJsonObject buildRequestBody() const;
@@ -118,6 +134,15 @@ private:
     // Same for the "thinking" parameter (adaptive thinking with summaries).
     QStringList m_thinkingUnsupportedModels;
     bool        sendsThinking() const;
+    // Server-side compaction is not available: the turn continues as the
+    // client-side summary request.
+    void        fallBackToClientCompaction();
+    bool        serverCompactionSupported() const;
+    bool        m_serverCompacting = false;    // the request in flight asks for a compaction block
+    bool        m_compactedOnServer = false;
+    QString     m_compactionPrompt;
+    // Models the API refused server-side compaction for.
+    QStringList m_compactionUnsupportedModels;
     // Reasoning text of a whole (non-streamed) response, as one reasoningDelta.
     void        emitReasoning(const QJsonArray& content);
 

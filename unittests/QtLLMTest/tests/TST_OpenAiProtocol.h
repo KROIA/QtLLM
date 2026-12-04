@@ -30,6 +30,9 @@ public:
         ADD_TEST(TST_OpenAiProtocol::testToolImagesFollowAsUserMessage);
         ADD_TEST(TST_OpenAiProtocol::testVisionOffSendsNoPictures);
         ADD_TEST(TST_OpenAiProtocol::testRejectedStreamOptionsIsRetriedWithout);
+        ADD_TEST(TST_OpenAiProtocol::testRejectedFieldsResetOnModelChange);
+        ADD_TEST(TST_OpenAiProtocol::testCachedTokensPlain);
+        ADD_TEST(TST_OpenAiProtocol::testCachedTokensStreamed);
         ADD_TEST(TST_OpenAiProtocol::testHttpErrorRollsBackHistory);
         ADD_TEST(TST_OpenAiProtocol::testCancelTurn);
         ADD_TEST(TST_OpenAiProtocol::testModelList);
@@ -451,6 +454,86 @@ private:
         TEST_COMPARE(next.response, QString("again"));
         TEST_ASSERT(!api.body(2).contains("stream_options"));
         TEST_ASSERT(api.body(2)["stream"].toBool());
+    }
+
+    // QL-28: a field one model rejected is tried again with another model.
+    TEST_FUNCTION(testRejectedFieldsResetOnModelChange)
+    {
+        TEST_START;
+
+        FakeOpenAi api;
+        api.enqueue("{\"error\":{\"message\":\"Unrecognized request argument supplied: stream_options\"}}", 400);
+        for (int i = 0; i < 3; ++i)
+            api.enqueue(FakeOpenAi::sse({FakeOpenAi::deltaChunk({{"content", "ok"}}),
+                                         FakeOpenAi::deltaChunk({}, "stop")}));
+        QtLLM::OpenAiProtocol protocol(api.baseUrl(), "");
+        protocol.setModel("m1");
+
+        TEST_COMPARE(ask(protocol, "one").response, QString("ok"));
+        TEST_ASSERT(!api.body(1).contains("stream_options"));
+
+        protocol.setModel("m1");
+        TEST_COMPARE(ask(protocol, "two").response, QString("ok"));
+        TEST_ASSERT(!api.body(2).contains("stream_options"));
+
+        protocol.setModel("m2");
+        TEST_COMPARE(ask(protocol, "three").response, QString("ok"));
+        TEST_ASSERT(api.body(3).contains("stream_options"));
+        TEST_COMPARE(api.bodies.size(), 4);
+    }
+
+    // QL-28: prompt_tokens includes cached_tokens; input counts only the uncached rest.
+    TEST_FUNCTION(testCachedTokensPlain)
+    {
+        TEST_START;
+
+        FakeOpenAi api;
+        api.enqueue(QJsonDocument(QJsonObject{
+            {"choices", QJsonArray{QJsonObject{
+                {"message", QJsonObject{{"role", "assistant"}, {"content", "Hi"}}},
+                {"finish_reason", "stop"}}}},
+            {"usage", QJsonObject{{"prompt_tokens", 100}, {"completion_tokens", 7},
+                                  {"prompt_tokens_details", QJsonObject{{"cached_tokens", 64}}}}}})
+            .toJson(QJsonDocument::Compact));
+        QtLLM::OpenAiProtocol protocol(api.baseUrl(), "");
+
+        const Outcome outcome = ask(protocol, "hi");
+        TEST_ASSERT(outcome.errors.isEmpty());
+        TEST_COMPARE(outcome.response, QString("Hi"));
+        TEST_COMPARE(outcome.stats.inputTokens, 36);
+        TEST_COMPARE(outcome.stats.cacheReadInputTokens, 64);
+        TEST_COMPARE(outcome.stats.outputTokens, 7);
+        TEST_COMPARE(outcome.stats.contextTokens, 107);
+        TEST_COMPARE(outcome.stats.sessionInputTokens, 36);
+        TEST_COMPARE(outcome.stats.sessionCacheReadInputTokens, 64);
+    }
+
+    TEST_FUNCTION(testCachedTokensStreamed)
+    {
+        TEST_START;
+
+        // Built by hand: FakeOpenAi::sse() appends its own usage chunk without details.
+        QByteArray stream;
+        for (const QJsonObject& chunk : {FakeOpenAi::deltaChunk({{"content", "Hi"}}),
+                                         FakeOpenAi::deltaChunk({}, "stop")})
+            stream += "data: " + QJsonDocument(chunk).toJson(QJsonDocument::Compact) + "\n\n";
+        stream += "data: " + QJsonDocument(QJsonObject{
+            {"choices", QJsonArray()},
+            {"usage", QJsonObject{{"prompt_tokens", 50}, {"completion_tokens", 4},
+                                  {"prompt_tokens_details", QJsonObject{{"cached_tokens", 32}}}}}})
+            .toJson(QJsonDocument::Compact) + "\n\n";
+        stream += "data: [DONE]\n\n";
+
+        FakeOpenAi api;
+        api.enqueue(stream);
+        QtLLM::OpenAiProtocol protocol(api.baseUrl(), "");
+
+        const Outcome outcome = ask(protocol, "hi");
+        TEST_ASSERT(outcome.errors.isEmpty());
+        TEST_COMPARE(outcome.response, QString("Hi"));
+        TEST_COMPARE(outcome.stats.inputTokens, 18);
+        TEST_COMPARE(outcome.stats.cacheReadInputTokens, 32);
+        TEST_COMPARE(outcome.stats.contextTokens, 54);
     }
 
     TEST_FUNCTION(testHttpErrorRollsBackHistory)

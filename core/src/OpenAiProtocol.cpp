@@ -52,6 +52,9 @@ OpenAiProtocol::~OpenAiProtocol() = default;
 
 void OpenAiProtocol::setModel(const QString& model)
 {
+    // Only on a real change: a repeated setModel() must not relearn every rejection.
+    if (model != m_model)
+        m_rejectedFields.clear();
     m_model = model;
 }
 
@@ -125,6 +128,7 @@ void OpenAiProtocol::startNewTurn(const QJsonObject& userMessage)
 {
     m_turnInProgress       = true;
     m_turnInputTokens      = 0;
+    m_turnCacheReadTokens  = 0;
     m_turnOutputTokens     = 0;
     m_turnToolCalls        = 0;
     m_turnToolIterations   = 0;
@@ -437,11 +441,15 @@ void OpenAiProtocol::handleError(int status, const QJsonObject& root, const QByt
 
 void OpenAiProtocol::processResponse(const QJsonObject& responseJson)
 {
-    const QJsonObject usage = responseJson["usage"].toObject();
-    const int promptTokens     = usage["prompt_tokens"].toInt();
-    const int completionTokens = usage["completion_tokens"].toInt();
-    m_turnInputTokens  += promptTokens;
-    m_turnOutputTokens += completionTokens;
+    const QJsonObject usage = responseJson.value("usage").toObject();
+    const int promptTokens     = usage.value("prompt_tokens").toInt();
+    const int completionTokens = usage.value("completion_tokens").toInt();
+    // prompt_tokens includes the cached part; the stats count it separately, as Claude does.
+    const int cachedTokens     = qBound(0, usage.value("prompt_tokens_details").toObject()
+                                               .value("cached_tokens").toInt(), promptTokens);
+    m_turnInputTokens     += promptTokens - cachedTokens;
+    m_turnCacheReadTokens += cachedTokens;
+    m_turnOutputTokens    += completionTokens;
     m_lastContextTokens = promptTokens + completionTokens;
 
     const QJsonArray choices = responseJson["choices"].toArray();
@@ -633,15 +641,18 @@ void OpenAiProtocol::failTurn(const QString& message)
 
 void OpenAiProtocol::finishTurn(const QString& text)
 {
-    m_sessionInputTokens  += m_turnInputTokens;
-    m_sessionOutputTokens += m_turnOutputTokens;
-    m_sessionToolCalls    += m_turnToolCalls;
+    m_sessionInputTokens     += m_turnInputTokens;
+    m_sessionCacheReadTokens += m_turnCacheReadTokens;
+    m_sessionOutputTokens    += m_turnOutputTokens;
+    m_sessionToolCalls       += m_turnToolCalls;
     ++m_sessionTurnCount;
     m_sessionCostUsd += PricingRegistry::instance().estimateCostUsd(
-        m_model, m_turnInputTokens, m_turnOutputTokens);
+        m_model, m_turnInputTokens, m_turnOutputTokens, m_turnCacheReadTokens);
 
     UsageStats stats;
     stats.inputTokens         = m_turnInputTokens;
+    stats.cacheReadInputTokens = m_turnCacheReadTokens;
+    stats.sessionCacheReadInputTokens = m_sessionCacheReadTokens;
     stats.outputTokens        = m_turnOutputTokens;
     stats.toolCalls           = m_turnToolCalls;
     stats.durationMs          = m_turnTimer.elapsed();
@@ -684,6 +695,7 @@ void OpenAiProtocol::replaceHistory(const QJsonArray& messages)
 void OpenAiProtocol::clearStats()
 {
     m_sessionInputTokens  = 0;
+    m_sessionCacheReadTokens = 0;
     m_sessionOutputTokens = 0;
     m_sessionToolCalls    = 0;
     m_sessionTurnCount    = 0;

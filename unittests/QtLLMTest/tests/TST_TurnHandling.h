@@ -64,6 +64,10 @@ public:
 
 private:
 
+    // A model without server-side compaction: these tests cover the
+    // client-side summary (server-side: TST_ServerCompaction).
+    static constexpr const char* kClientSideModel = "claude-haiku-4-5";
+
     struct Outcome
     {
         QString     response;
@@ -637,6 +641,7 @@ private:
         api.replies.enqueue(FakeApi::textReply("answer three"));
 
         QtLLM::Client client("key", api.url());
+        client.setModel(kClientSideModel);
         TEST_ASSERT(!client.compactConversation());          // empty: nothing to do
         runTurn(client, "first question");
         runTurn(client, "second question");
@@ -697,6 +702,7 @@ private:
         api.replies.enqueue(FakeApi::textReply("AUTO-SUMMARY"));
 
         QtLLM::Client client("key", api.url());
+        client.setModel(kClientSideModel);
         QtLLM::ContextPolicy policy;
         policy.autoCompact = true;
         policy.limitTokens = 16;                 // 90 % of 16 = 14.4, reached by 15
@@ -783,6 +789,7 @@ private:
         api.replies.enqueue(FakeApi::textReply("SUMMARY-AFTER-REFUSAL"));
 
         QtLLM::Client client("key", api.url());
+        client.setModel(kClientSideModel);
         int calls = 0, invokedSignals = 0;
         QtLLM::Tool tool;
         tool.setName("write_file").setDescription("has side effects");
@@ -813,6 +820,7 @@ private:
             "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"nope\"}}"));
 
         QtLLM::Client client("key", api.url());
+        client.setModel(kClientSideModel);
         runTurn(client, "question");
         const QJsonArray before = client.exportConversation()["messages"].toArray();
 

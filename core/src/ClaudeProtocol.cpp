@@ -8,6 +8,7 @@
 #include <QJsonObject>
 #include <QDebug>
 #include <QPointer>
+#include <QRegularExpression>
 #include <QTimer>
 #include <QUuid>
 
@@ -155,6 +156,14 @@ void ClaudeProtocol::startNewTurn(const QJsonObject& userMessage)
     m_turnTimerStarted            = false;
     m_historyLenBeforeTurn        = m_history.size();
 
+    // A compaction request adds no message: a due update stays due.
+    if (!m_serverCompacting)
+        appendUserMessage(userMessage);
+    sendRequest();
+}
+
+void ClaudeProtocol::appendUserMessage(const QJsonObject& userMessage)
+{
     const QString update = dueSystemPromptUpdate(m_history, m_desiredSystemPrompt, m_systemPrompt);
     if (update.isEmpty()) {
         m_history.append(userMessage);
@@ -172,11 +181,50 @@ void ClaudeProtocol::startNewTurn(const QJsonObject& userMessage)
         message["content"] = blocks;
         m_history.append(message);
     }
+}
+
+void ClaudeProtocol::beginCompaction(const QString& fallbackPrompt)
+{
+    m_compactedOnServer = false;
+    if (m_turnInProgress || !serverCompactionSupported()) {
+        beginTurn(fallbackPrompt);
+        return;
+    }
+    m_compactionPrompt = fallbackPrompt;
+    m_serverCompacting = true;
+    startNewTurn(QJsonObject());
+}
+
+bool ClaudeProtocol::serverCompactionSupported() const
+{
+    // ponytail: cheap name guard for the models known to lack it (Claude 3,
+    // Haiku 4.x, Opus/Sonnet 4.0-4.5); anything else is tried and falls back
+    // on an error, remembered per model.
+    static const QRegularExpression unsupported(QStringLiteral(
+        "^claude-(3|haiku-4|(opus|sonnet)-4(-[0-5])?(-\\d{8})?$)"));
+    return !m_compactionUnsupportedModels.contains(m_model) && !unsupported.match(m_model).hasMatch();
+}
+
+bool ClaudeProtocol::startsWithCompaction(const QJsonArray& messages)
+{
+    return messages.at(0).toObject().value("content").toArray().at(0).toObject()
+               .value("type").toString() == QLatin1String("compaction");
+}
+
+void ClaudeProtocol::fallBackToClientCompaction()
+{
+    qDebug() << "ClaudeProtocol: no server-side compaction for" << m_model << "- summarizing client-side";
+    m_serverCompacting = false;
+    m_retryCount = 0;
+    rollbackFailedTurn();
+    appendUserMessage(QJsonObject{{"role", "user"},
+                                  {"content", escapeSystemPromptUpdateTag(m_compactionPrompt)}});
     sendRequest();
 }
 
 void ClaudeProtocol::drainQueue()
 {
+    m_serverCompacting = false;
     m_turnInProgress = false;
     ++m_turnGeneration;
     if (!m_pendingTurns.isEmpty())
@@ -199,6 +247,13 @@ void ClaudeProtocol::sendRequest()
         return;
     }
 
+    // A model or endpoint without server-side compaction (switched to, or one
+    // that refused the block) continues from the same summary as plain text.
+    if (startsWithCompaction(m_history) && !serverCompactionSupported()) {
+        m_history[0] = summaryMessage(m_history.at(0).toObject().value("content").toArray()
+                                          .at(0).toObject().value("content").toString());
+    }
+
     QJsonObject body = buildRequestBody();
     const bool stream = m_streamingEnabled && !m_streamUnsupported;
     if (stream)
@@ -214,6 +269,9 @@ void ClaudeProtocol::sendRequest()
     QList<QPair<QByteArray, QByteArray>> headers;
     headers.append(auth);
     headers.append({ QByteArray("anthropic-version"), QByteArray("2023-06-01")});
+    // Without it the API rejects a history that starts with a compaction block.
+    if (m_serverCompacting || startsWithCompaction(m_history))
+        headers.append({QByteArray("anthropic-beta"), compactionBeta()});
     // Prompt caching with ephemeral cache_control works on the first-party API
     // without a beta header.  If a Foundry/Azure endpoint rejects cache_control,
     // add:  headers.append({"anthropic-beta", "prompt-caching-2024-07-31"});
@@ -309,6 +367,12 @@ void ClaudeProtocol::handleStreamEvent(const QString& event, const QJsonObject& 
                 m_streamTextEmitted = true;
                 emit reasoningDelta(thinking);
             }
+        } else if (deltaType == QLatin1String("compaction_delta")) {
+            // Threshold compaction streams the summary; on demand it arrives
+            // whole in content_block_start.
+            block["content"] = block.value("content").toString() + delta.value("content").toString();
+            if (delta.contains("signature"))
+                block["signature"] = delta.value("signature");
         } else if (deltaType == QLatin1String("signature_delta")) {
             block["signature"] = block["signature"].toString() + delta["signature"].toString();
         }
@@ -344,6 +408,9 @@ void ClaudeProtocol::onStreamFinished()
         // user has already read part of an answer; retrying would repeat it.
         if (!m_streamTextEmitted) {
             onReplyReceived(QJsonDocument(m_streamError).toJson(QJsonDocument::Compact));
+        } else if (m_serverCompacting) {
+            // Only reasoning was shown, and Client hides it while compacting.
+            fallBackToClientCompaction();
         } else {
             failTurn(m_streamError["error"].toObject()["message"].toString(
                 QStringLiteral("The response stream was interrupted")));
@@ -475,7 +542,10 @@ QJsonObject ClaudeProtocol::buildRequestBody() const
 
         if (content.isArray()) {
             QJsonArray blocks = content.toArray();
-            if (!blocks.isEmpty()) {
+            // A compaction block goes back exactly as it came (only when it is
+            // the whole history, at the next compaction).
+            if (!blocks.isEmpty()
+                && blocks.last().toObject().value("type").toString() != QLatin1String("compaction")) {
                 QJsonObject lastBlock = blocks.last().toObject();
                 lastBlock["cache_control"] = cacheControl;
                 blocks[blocks.size() - 1] = lastBlock;
@@ -496,6 +566,15 @@ QJsonObject ClaudeProtocol::buildRequestBody() const
         messages[messages.size() - 1] = lastMsg;
     }
     body["messages"] = messages;
+
+    if (m_serverCompacting) {
+        // Covers thinking and the summary; a small user cap would cut it off.
+        body["max_tokens"] = qMax(m_maxTokens, 8192);
+        QJsonObject compaction{{"type", "summarize"}};
+        if (!m_compactionPrompt.isEmpty())
+            compaction["instructions"] = m_compactionPrompt.left(16384);
+        body["compaction"] = compaction;
+    }
 
     return body;
 }
@@ -522,6 +601,30 @@ void ClaudeProtocol::onReplyReceived(const QByteArray& data)
         const QJsonObject error = root["error"].toObject();
         const QString     type  = error["type"].toString();
         const int         http  = m_transport->lastStatusCode();
+
+        // Model, endpoint or beta without server-side compaction, or the
+        // service unavailable right now (529 compaction_unavailable): the
+        // client-side summary does the job instead of failing it.
+        if (m_serverCompacting) {
+            const QString text = error.value("message").toString();
+            const bool unavailable = type == QLatin1String("compaction_unavailable")
+                                  || text.contains(QLatin1String("compaction_unavailable"));
+            if (unavailable || http == 400 || type == QLatin1String("invalid_request_error")) {
+                // Only an error about compaction itself rules the model out
+                // for the session; another one (thinking, stream) may not recur.
+                if (!unavailable && (text.contains(QLatin1String("compact"), Qt::CaseInsensitive)
+                                     || text.contains(QLatin1String("beta"), Qt::CaseInsensitive)))
+                    m_compactionUnsupportedModels.append(m_model);
+                fallBackToClientCompaction();
+                return;
+            }
+        } else if (startsWithCompaction(m_history)
+                   && error.value("message").toString().contains(QLatin1String("compact"), Qt::CaseInsensitive)) {
+            // The block is refused here: sendRequest() turns it into text.
+            m_compactionUnsupportedModels.append(m_model);
+            sendRequest();
+            return;
+        }
 
         // Transient by definition: the same request succeeds a moment later.
         const bool transient = type == QLatin1String("overloaded_error")
@@ -704,6 +807,19 @@ void ClaudeProtocol::processResponse(const QJsonObject& responseJson)
 {
     // Accumulate token usage from this response (may be one of several in a tool loop)
     QJsonObject usage = responseJson["usage"].toObject();
+    // A compaction reports its tokens per iteration; the top-level counters
+    // leave it out (they are 0 for a compaction-only request).
+    const QJsonArray iterations = usage.value("iterations").toArray();
+    if (!iterations.isEmpty()) {
+        QJsonObject sum;
+        for (const QJsonValue& iteration : iterations) {
+            const QJsonObject counts = iteration.toObject();
+            for (const char* key : {"input_tokens", "output_tokens",
+                                    "cache_creation_input_tokens", "cache_read_input_tokens"})
+                sum[key] = sum.value(key).toInt() + counts.value(key).toInt();
+        }
+        usage = sum;
+    }
     m_turnInputTokens              += usage["input_tokens"].toInt();
     m_turnOutputTokens             += usage["output_tokens"].toInt();
     m_turnCacheCreationInputTokens += usage["cache_creation_input_tokens"].toInt();
@@ -715,6 +831,25 @@ void ClaudeProtocol::processResponse(const QJsonObject& responseJson)
 
     QString    stopReason = responseJson["stop_reason"].toString();
     QJsonArray content    = responseJson["content"].toArray();
+
+    if (m_serverCompacting) {
+        QJsonObject block;
+        for (const QJsonValue& val : content) {
+            if (val.toObject().value("type").toString() == QLatin1String("compaction"))
+                block = val.toObject();
+        }
+        // No summary (max_tokens, refusal, a tool call, an empty answer).
+        if (stopReason != QLatin1String("compaction") || block.value("content").toString().trimmed().isEmpty()) {
+            fallBackToClientCompaction();
+            return;
+        }
+        // The block replaces everything; prompts queued meanwhile follow it.
+        m_serverCompacting  = false;
+        m_compactedOnServer = true;
+        m_history = QJsonArray{QJsonObject{{"role", "assistant"}, {"content", QJsonArray{block}}}};
+        finishTurn(block.value("content").toString());
+        return;
+    }
 
     // Some models routed through a non-Anthropic gateway/proxy don't
     // reliably emit a real tool_use block - they just end the turn with the

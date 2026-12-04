@@ -120,7 +120,7 @@ private:
     bool                       m_modelsFetchInProgress = false;
     bool                       m_visionSupported = true;
 
-    // Optional fields this endpoint rejected; left out until setUrl().
+    // Optional fields this endpoint rejected; left out until setUrl() or setModel().
     // "max_tokens" here means max_completion_tokens is sent instead.
     QStringList                m_rejectedFields;
 
@@ -136,11 +136,13 @@ private:
 
     QElapsedTimer m_turnTimer;
     bool   m_turnTimerStarted    = false;
-    int    m_turnInputTokens     = 0;
+    int    m_turnInputTokens     = 0;   // uncached prompt tokens, like Claude's input_tokens
+    int    m_turnCacheReadTokens = 0;
     int    m_turnOutputTokens    = 0;
     int    m_turnToolCalls       = 0;
     int    m_lastContextTokens   = 0;
     int    m_sessionInputTokens  = 0;
+    int    m_sessionCacheReadTokens = 0;
     int    m_sessionOutputTokens = 0;
     int    m_sessionToolCalls    = 0;
     int    m_sessionTurnCount    = 0;

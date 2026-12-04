@@ -3,6 +3,7 @@
 
 #include "UnitTest.h"
 #include "QtLLM.h"
+#include "ClaudeProtocol.h"
 #include <QColor>
 #include <QImage>
 #include <QCoreApplication>
@@ -27,6 +28,7 @@ public:
         ADD_TEST(TST_Integration::testSimpleTextResponse);
         ADD_TEST(TST_Integration::testToolUse);
         ADD_TEST(TST_Integration::testDeferredToolIsFoundAndCalled);
+        ADD_TEST(TST_Integration::testServerCompaction);
 #if QTLLM_HAS_SCRIPTING
         ADD_TEST(TST_Integration::testModelWritesAScript);
 #endif
@@ -146,6 +148,84 @@ private:
         TEST_ASSERT(invoked.contains("call_tool"));
         TEST_ASSERT(asked.contains("hinge", Qt::CaseInsensitive));
         TEST_ASSERT(text.contains("1234") || text.contains("1,234"));
+    }
+
+    // Server-side compaction (QL-22): the history becomes one compaction block,
+    // and the conversation still knows what was said before it.
+    TEST_FUNCTION(testServerCompaction)
+    {
+        TEST_START;
+
+        QString apiKey  = QString::fromUtf8(qgetenv("ANTHROPIC_FOUNDRY_API_KEY"));
+        QString baseUrl = QString::fromUtf8(qgetenv("ANTHROPIC_FOUNDRY_BASE_URL"));
+        if (apiKey.isEmpty() || baseUrl.isEmpty()) {
+            std::cout << "  Skipping: env var not set\n";
+            return;
+        }
+
+        QtLLM::Client client(apiKey, baseUrl + "/v1/messages");
+        client.setModel("claude-sonnet-5-5");
+        client.setMaxTokens(256);   // the compaction request raises its own cap
+        client.setSystemPrompt("Answer in one short sentence.");
+
+        QtLLM::UsageStats stats;
+        QObject::connect(&client, &QtLLM::Client::statsUpdated,
+                         [&](const QtLLM::UsageStats& s) { stats = s; });
+        auto ask = [&](const QString& prompt, QString& error) {
+            QEventLoop loop;
+            QString text;
+            auto c1 = QObject::connect(&client, &QtLLM::Client::responseReady,
+                                       [&](const QString& t) { text = t; loop.quit(); });
+            auto c2 = QObject::connect(&client, &QtLLM::Client::errorOccurred,
+                                       [&](const QString& m) { error = m; loop.quit(); });
+            QTimer::singleShot(60000, &loop, &QEventLoop::quit);
+            client.sendPrompt(prompt);
+            loop.exec();
+            QObject::disconnect(c1);
+            QObject::disconnect(c2);
+            return text;
+        };
+
+        QString error;
+        ask("Remember the code word PELICAN-42 for later. Just confirm.", error);
+        TEST_ASSERT_M(error.isEmpty(), ("turn 1: " + error).toStdString().c_str());
+        ask("What is the capital of France?", error);
+        TEST_ASSERT_M(error.isEmpty(), ("turn 2: " + error).toStdString().c_str());
+
+        QEventLoop loop;
+        bool finished = false;
+        int before = 0, after = 0;
+        QString failure;
+        QObject::connect(&client, &QtLLM::Client::compactionFinished, [&](int b, int a) {
+            finished = true; before = b; after = a; loop.quit();
+        });
+        QObject::connect(&client, &QtLLM::Client::compactionFailed,
+                         [&](const QString& m) { failure = m; loop.quit(); });
+        QTimer::singleShot(120000, &loop, &QEventLoop::quit);
+        TEST_ASSERT(client.compactConversation());
+        loop.exec();
+
+        TEST_ASSERT_M(failure.isEmpty(), ("compaction failed: " + failure).toStdString().c_str());
+        TEST_ASSERT(finished);
+        std::cout << "  Compaction: " << before << " -> " << after << " tokens, usage in="
+                  << stats.inputTokens << " out=" << stats.outputTokens << "\n";
+        // The protocol is the client's child; no public accessor needed.
+        auto* claude = client.findChild<QtLLM::ClaudeProtocol*>();
+        TEST_ASSERT_NOT_NULL(claude);
+        TEST_ASSERT(claude && claude->compactedOnServer());
+
+        const QJsonArray messages = client.exportConversation()["messages"].toArray();
+        const QJsonObject block = messages.at(0).toObject().value("content").toArray().at(0).toObject();
+        TEST_COMPARE(block.value("type").toString(), QString("compaction"));
+        TEST_ASSERT(!block.value("content").toString().trimmed().isEmpty());
+        TEST_ASSERT(!block.value("signature").toString().isEmpty());
+        std::cout << "  Summary: " << block.value("content").toString().left(200).toStdString() << "\n";
+
+        const QString text = ask("What was the code word I gave you at the start?", error);
+        TEST_ASSERT_M(error.isEmpty(), ("after compaction: " + error).toStdString().c_str());
+        std::cout << "  Response: " << text.toStdString() << " (in=" << stats.inputTokens
+                  << " out=" << stats.outputTokens << ")\n";
+        TEST_ASSERT(text.contains("PELICAN-42", Qt::CaseInsensitive));
     }
 
 #if QTLLM_HAS_SCRIPTING

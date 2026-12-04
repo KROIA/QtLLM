@@ -75,6 +75,15 @@ QString ProtocolBase::escapeSystemPromptUpdateTag(const QString& text)
     return startsWithSystemPromptUpdate(text) ? QStringLiteral(" ") + text : text;
 }
 
+QJsonObject ProtocolBase::summaryMessage(const QString& summary)
+{
+    return QJsonObject{
+        {"role", "user"},
+        {"content", QStringLiteral("<conversation-summary>\n%1\n</conversation-summary>\n\n"
+                                   "(The earlier conversation was compacted into the summary above. "
+                                   "Continue from it.)").arg(summary.trimmed())}};
+}
+
 QString ProtocolBase::dueSystemPromptUpdate(const QJsonArray& history, const QString& desired,
                                             QString& wire)
 {

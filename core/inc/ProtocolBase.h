@@ -119,6 +119,9 @@ public:
     // The prompt actually sent as `system` - the one the conversation opened
     // with, not a later setSystemPrompt() that travels as an update.
     QString wireSystemPrompt() const { return m_systemPrompt; }
+    // The user message a compacted conversation starts with: the summary in
+    // <conversation-summary> tags and a note to continue from it.
+    static QJsonObject summaryMessage(const QString& summary);
 
 signals:
     // Emitted when fetchModels() completes. An empty list is either a failed

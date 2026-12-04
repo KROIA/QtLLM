@@ -8,6 +8,7 @@
 | ![feature] | Ollama checks the selected model's capabilities (`POST /api/show`, cached per server and model): a prompt with pictures for a model without `vision` fails with an error naming the model instead of going out; pictures from tool results (`toolImage()`) reach `vision` models in the tool message. `Client::setVisionSupported(false)` keeps pictures away from a text-only model on an OpenAI-compatible server (QL-20) |
 | ![feature] | Ollama thinking: `setEffort()` `Low` sends `"think":false`, `Medium` and above `"think":true` to models with the `thinking` capability (`gpt-oss`: `"low"` / `"medium"` / `"high"`); the thinking text arrives through `reasoningDelta()`, never in the answer (QL-21) |
 | ![feature] | `GuideOverlay` and speech bubbles over native children: while a window has one (`WA_NativeWindow` / `winId()`, a `QWindow` container, a native `QOpenGLWidget`), the overlay and the bubbles are painted from frameless, translucent tool windows laid over the window - input-transparent for the overlay, masked to the bubbles so drag and close keep working. They follow the window's moves, resizes, minimise and hide and stay above it only. Windows without native children keep the in-window layers (QL-24) |
+| ![feature] | Server-side compaction on the Claude API and Foundry: `Client::compactConversation()` (`Summarize`) asks the API for a `compaction` block (beta `compact-2026-09-04`), which then is the whole history and travels verbatim with the beta header (also to `count_tokens`); cost comes from `usage.iterations`. Falls back to the client-side summary when the model or endpoint has none, on 529 `compaction_unavailable` or a response without the block. Other providers are unchanged (QL-22) |
 | ![feature] | `ToolCompletion::onCancelled()`: an asynchronous tool learns that its call was dropped - turn cancelled, timed out, client destroyed - and can close its UI; `ChatDockWidget::removeInterviewWidget()` (QL-19) |
 
 ## Changed
@@ -23,6 +24,7 @@
 | Tag | Change |
 |---:|---|
 | ![bugfix] | Strict tool schemas (`Tool::setStrict(true)`) were rejected by the Claude API: every property carried `"items": null`, `maxItems` / `minItems` > 1 went out, and optional enums used a type list next to the enum. They now move into the description or become `anyOf [enum, null]`; checked against the live API (QL-27) |
+| ![bugfix] | OpenAI-compatible providers ignored cached prompt tokens: `usage.prompt_tokens_details.cached_tokens` now counts as cache-read tokens (input = prompt - cached) in stats and cost, and the list of request fields the server rejected is cleared when the model changes (QL-28) |
 
 [feature]:     https://img.shields.io/badge/feature-10b981?style=flat-square
 [improvement]: https://img.shields.io/badge/improvement-0ea5e9?style=flat-square

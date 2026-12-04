@@ -43,11 +43,7 @@ const char* const kSummaryInstruction =
 
 QJsonArray summaryAsHistory(const QString& summary)
 {
-    return QJsonArray{QJsonObject{
-        {"role", "user"},
-        {"content", QStringLiteral("<conversation-summary>\n%1\n</conversation-summary>\n\n"
-                                   "(The earlier conversation was compacted into the summary above. "
-                                   "Continue from it.)").arg(summary.trimmed())}}};
+    return QJsonArray{ProtocolBase::summaryMessage(summary)};
 }
 
 // A user message that opens a turn - as opposed to one that only carries tool
@@ -98,8 +94,13 @@ QJsonArray simplifiedHistory(const QJsonArray& messages)
             text = message["content"].toString();
         } else {
             for (const QJsonValue& block : message["content"].toArray()) {
-                if (block.toObject()["type"].toString() == QLatin1String("text"))
+                const QString type = block.toObject()["type"].toString();
+                if (type == QLatin1String("text")) {
                     text += block.toObject()["text"].toString();
+                } else if (type == QLatin1String("compaction")) {
+                    // A server-side summary looks like a client-side one.
+                    simple.append(summaryAsHistory(block.toObject()["content"].toString()).at(0));
+                }
             }
         }
         // A system prompt update the protocol put in front is not the user's text.
@@ -1589,7 +1590,11 @@ bool Client::compactConversation()
     m_compacting = true;
     m_historyBeforeCompaction = messages;
     emit compactionStarted();
-    m_protocol->beginTurn(QString::fromLatin1(kSummaryInstruction));
+    // Claude API / Foundry: server-side first, client-side as its fallback.
+    if (auto* claude = qobject_cast<ClaudeProtocol*>(m_protocol))
+        claude->beginCompaction(QString::fromLatin1(kSummaryInstruction));
+    else
+        m_protocol->beginTurn(QString::fromLatin1(kSummaryInstruction));
     return true;
 }
 
@@ -1607,10 +1612,14 @@ void Client::finishCompaction(const QString& summary)
 
     // Simple compaction: the summary is the whole conversation from here on.
     // Nothing else is carried over - retained turns would bring thinking
-    // blocks that are bound to the history that no longer exists.
-    const QJsonArray compacted = summaryAsHistory(summary);
-    m_protocol->replaceHistory(compacted);
-    m_history = compacted;
+    // blocks that are bound to the history that no longer exists. Server-side,
+    // the protocol has already put its compaction block in place.
+    const auto* claude = qobject_cast<ClaudeProtocol*>(m_protocol);
+    const bool onServer = claude && claude->compactedOnServer();
+    const QJsonArray compacted = onServer ? m_protocol->conversationMessages() : summaryAsHistory(summary);
+    if (!onServer)
+        m_protocol->replaceHistory(compacted);
+    m_history = simplifiedHistory(compacted);
     for (const QString& prompt : m_promptsDuringCompaction)
         m_history.append(QJsonObject{{"role", "user"}, {"content", prompt}});
     m_promptsDuringCompaction.clear();
