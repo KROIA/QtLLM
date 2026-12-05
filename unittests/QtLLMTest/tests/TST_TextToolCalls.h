@@ -25,6 +25,7 @@ public:
         ADD_TEST(TST_TextToolCalls::testParserAccepts);
         ADD_TEST(TST_TextToolCalls::testParserRejects);
         ADD_TEST(TST_TextToolCalls::testMayBeTextToolCall);
+        ADD_TEST(TST_TextToolCalls::testXmlCalls);
         ADD_TEST(TST_TextToolCalls::testOllamaFencedCallRuns);
         ADD_TEST(TST_TextToolCalls::testOpenAiFencedCallRuns);
         ADD_TEST(TST_TextToolCalls::testOllamaStreamHidesCall);
@@ -183,6 +184,94 @@ private:
                                  "```\nint", "```json\nSure", "<tool_call>x", "<tool_call>["}) {
             TEST_ASSERT(!QtLLM::ProtocolBase::mayBeTextToolCall(QString::fromLatin1(text)));
         }
+    }
+
+    TEST_FUNCTION(testXmlCalls)
+    {
+        TEST_START;
+
+        // Prose, no opening <tool_call>, tail tag only.
+        Calls calls = parse("Let me look that up.\n<function=place> <parameter=x> motor self-holding circuit </parameter> </function> </tool_call>");
+        TEST_COMPARE(calls.size(), 1);
+        TEST_COMPARE(calls[0].name, QString("place"));
+        TEST_COMPARE(calls[0].arguments["x"].toString(), QString("motor self-holding circuit"));
+        TEST_COMPARE(calls[0].prose, QString("Let me look that up."));
+
+        // Typed values, two calls, tags around, closing tags missing at the end.
+        calls = parse("<tool_call>\n<function=place>\n<parameter=n>\n3\n</parameter>\n<parameter=b>true</parameter>\n"
+                      "<parameter=o>{\"a\":1}</parameter>\n</function>\n</tool_call>\n"
+                      "<tool_call><function=wire><parameter=y>7");
+        TEST_COMPARE(calls.size(), 2);
+        TEST_COMPARE(calls[0].arguments["n"].toInt(), 3);
+        TEST_ASSERT(calls[0].arguments["b"].toBool());
+        TEST_COMPARE(calls[0].arguments["o"].toObject()["a"].toInt(), 1);
+        TEST_COMPARE(calls[1].arguments["y"].toInt(), 7);
+
+        // A string-typed parameter stays a string.
+        const QJsonObject schema{{"function", QJsonObject{{"name", "place"}, {"parameters", QJsonObject{
+            {"properties", QJsonObject{{"n", QJsonObject{{"type", "string"}}}}}}}}}};
+        calls = QtLLM::ProtocolBase::parseTextToolCalls("<function=place><parameter=n>3</parameter></function>",
+                                                        known(), false, {schema});
+        TEST_COMPARE(calls.size(), 1);
+        TEST_ASSERT(calls[0].arguments["n"].isString());
+
+        // 1: multi-line values keep their content, only one newline each side goes.
+        calls = parse("<function=place>\n<parameter=code>\n  int x;\n\n  return x;\n\n</parameter>\n</function>");
+        TEST_COMPARE(calls.size(), 1);
+        TEST_COMPARE(calls[0].arguments["code"].toString(), QString("  int x;\n\n  return x;\n"));
+
+        // 2: prose after the call is no call, with or without closing tags.
+        TEST_ASSERT(parse("<function=place><parameter=x>1</parameter></function> Done, hope that helps.").isEmpty());
+        TEST_ASSERT(parse("<function=place><parameter=x>1</parameter> Done, hope that helps.").isEmpty());
+        TEST_ASSERT(parse("<function=place><parameter=x>1</parameter></function></tool_call> Done.").isEmpty());
+
+        // 4: a missing </function> ends at the next call.
+        calls = parse("<function=place><parameter=x>1</parameter>\n<function=wire><parameter=y>2</parameter></function>");
+        TEST_COMPARE(calls.size(), 2);
+        TEST_COMPARE(calls[0].arguments["x"].toInt(), 1);
+        TEST_ASSERT(!calls[0].arguments.contains("y"));
+        TEST_COMPARE(calls[1].arguments["y"].toInt(), 2);
+
+        // 5: string types given as an array or anyOf/oneOf stay strings.
+        for (const QJsonObject& type : {QJsonObject{{"type", QJsonArray{"string", "null"}}},
+                                        QJsonObject{{"anyOf", QJsonArray{QJsonObject{{"type", "string"}}}}},
+                                        QJsonObject{{"oneOf", QJsonArray{QJsonObject{{"type", "null"}},
+                                                                         QJsonObject{{"type", "string"}}}}}}) {
+            const QJsonObject typed{{"function", QJsonObject{{"name", "place"}, {"parameters", QJsonObject{
+                {"properties", QJsonObject{{"n", type}}}}}}}};
+            calls = QtLLM::ProtocolBase::parseTextToolCalls("<function=place><parameter=n>3</parameter></function>",
+                                                            known(), false, {typed});
+            TEST_COMPARE(calls.size(), 1);
+            TEST_ASSERT(calls[0].arguments["n"].isString());
+        }
+
+        TEST_ASSERT(parse("<function=unknown><parameter=x>1</parameter></function>").isEmpty());
+        TEST_ASSERT(parse("Example:\n```xml\n<function=place><parameter=x>1</parameter></function>\n```").isEmpty());
+        TEST_ASSERT(QtLLM::ProtocolBase::parseTextToolCalls(
+            "<function=place><parameter=x>1</parameter></function>", known(), true).isEmpty());
+
+        for (const char* text : {"<function", "<function=pl", "<tool_call>\n<function="})
+            TEST_ASSERT(QtLLM::ProtocolBase::mayBeTextToolCall(QString::fromLatin1(text)));
+
+        using QtLLM::ProtocolBase;
+        const auto stream = [](const QString& text, int from = 0) {
+            return ProtocolBase::streamableLength(text, false, known(), from);
+        };
+        TEST_COMPARE(stream("Sure.\n<function=place>"), 6);
+        TEST_COMPARE(stream("Sure.\n<function=pl"), 6);
+        TEST_COMPARE(stream("Sure.\n<func"), 6);
+        TEST_COMPARE(stream("Sure.\n<tool_call>"), 6);
+        TEST_COMPARE(stream("Sure."), 5);
+        TEST_COMPARE(stream("<function=place>"), 0);
+        // 3: a mention that cannot become a call releases the text.
+        const QString mention = "Use <function=nope> or <tool_call>{ in text, then more.";
+        TEST_COMPARE(stream(mention), int(mention.size()));
+        TEST_COMPARE(stream("a <tool_call> and <function=place><parameter=x>1"), 18);
+        TEST_COMPARE(stream("a <function=place><parameter=x>1</parameter></function> real prose after"),
+                     int(QString("a <function=place><parameter=x>1</parameter></function> real prose after").size()));
+        TEST_COMPARE(stream("Sure.\n<function=place>", 6), 6);
+        TEST_COMPARE(stream("Sure.\nand more", 6), 14);
+        TEST_COMPARE(ProtocolBase::streamableLength("Sure <function=x>", true), 17);
     }
 
     TEST_FUNCTION(testOllamaFencedCallRuns)

@@ -493,6 +493,10 @@ bool ClaudeCodeProtocol::ensureServer()
                 connect(socket, &QTcpSocket::disconnected, this, [this, socket]() {
                     m_socketBuffers.remove(socket);
                     m_socketBusy.remove(socket);
+                    // The caller gave up on a call still running: tell the app.
+                    const quint64 pending = m_socketCall.take(socket);
+                    if (pending)
+                        emit toolCallAbandoned(pending);
                     socket->deleteLater();
                 });
             }
@@ -560,7 +564,14 @@ void ClaudeCodeProtocol::onSocketReadyRead(QTcpSocket* socket)
             // Answered when the tool is done. The socket stays marked busy
             // until then, so requests queued behind it keep their order; the
             // completion resumes this loop.
-            startToolCall(socket, doc.object());
+            // Not inside this socket's readyRead: the handler may open a
+            // modal loop in which the socket gets closed and deleted.
+            // Skipped when the turn was cancelled or ended meanwhile.
+            QMetaObject::invokeMethod(this, [this, guard, request = doc.object(), cancelCount = m_cancelCount]() {
+                if (m_turnInProgress && cancelCount == m_cancelCount && guard
+                    && guard->state() == QAbstractSocket::ConnectedState)
+                    startToolCall(guard, request);
+            }, Qt::QueuedConnection);
             return;
         }
         bool isNotification = false;
@@ -641,10 +652,11 @@ void ClaudeCodeProtocol::startToolCall(QTcpSocket* socket, const QJsonObject& re
         *answered = true;
         if (!guard)
             return;
-        if (guard->state() == QAbstractSocket::ConnectedState) {
-            const QJsonObject response{{"jsonrpc", "2.0"}, {"id", id}, {"result", mcpResult}};
-            writeHttpResponse(guard, "200 OK", QJsonDocument(response).toJson(QJsonDocument::Compact));
-        }
+        m_socketCall.remove(guard);
+        if (guard->state() != QAbstractSocket::ConnectedState)
+            return;   // dying socket: its disconnected handler cleans up
+        const QJsonObject response{{"jsonrpc", "2.0"}, {"id", id}, {"result", mcpResult}};
+        writeHttpResponse(guard, "200 OK", QJsonDocument(response).toJson(QJsonDocument::Compact));
         m_socketBusy[guard] = false;
         onSocketReadyRead(guard);   // requests that arrived meanwhile
     };
@@ -660,6 +672,8 @@ void ClaudeCodeProtocol::startToolCall(QTcpSocket* socket, const QJsonObject& re
     }
 
     ++m_turnToolCalls;
+    const quint64 callId = m_nextCallId++;
+    m_socketCall[socket] = callId;
     emit toolInvoked(name, arguments);
 
     auto done = [this, self, respond, textResult, name](const QJsonObject& handlerResult) {
@@ -687,11 +701,15 @@ void ClaudeCodeProtocol::startToolCall(QTcpSocket* socket, const QJsonObject& re
 
     const ToolCallHandler handler = m_toolHandlers.value(name);
     try {
+        m_startingCallId = callId;
         handler(arguments, done);
+        m_startingCallId = 0;
     } catch (const std::exception& e) {
+        m_startingCallId = 0;
         done(QJsonObject{{"status", "error"},
                          {"message", QString("Internal error: %1").arg(e.what())}});
     } catch (...) {
+        m_startingCallId = 0;
         done(QJsonObject{{"status", "error"},
                          {"message", "Internal error: unknown exception in tool handler"}});
     }

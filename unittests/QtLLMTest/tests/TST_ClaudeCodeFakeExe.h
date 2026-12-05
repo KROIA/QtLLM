@@ -6,8 +6,12 @@
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
+#include <QJsonDocument>
 #include <QJsonObject>
+#include <QHostAddress>
+#include <QTcpSocket>
 #include <QTemporaryDir>
+#include <QUrl>
 #include <QTimer>
 
 // The Claude Code provider driven by a scripted stand-in for the `claude`
@@ -22,6 +26,7 @@ public:
         ADD_TEST(TST_ClaudeCodeFakeExe::testResolutionOrder);
         ADD_TEST(TST_ClaudeCodeFakeExe::testAuthStatus);
         ADD_TEST(TST_ClaudeCodeFakeExe::testTurn);
+        ADD_TEST(TST_ClaudeCodeFakeExe::testToolCallSocketClosedWhileRunning);
     }
 
 private:
@@ -171,6 +176,80 @@ private:
 
         TEST_ASSERT_M(error.isEmpty(), ("error: " + error).toStdString().c_str());
         TEST_COMPARE(text, QString("Hello from fake"));
+    }
+
+    // A tool handler running a modal loop while the CLI closes its connection:
+    // the socket is deleted inside that loop, the handler's return must not
+    // crash, and the app is told the call was abandoned.
+    TEST_FUNCTION(testToolCallSocketClosedWhileRunning)
+    {
+        TEST_START;
+
+        StateGuard guard;
+        QTemporaryDir tmp;
+        TEST_ASSERT(tmp.isValid());
+        QtLLM::setDataDirectory(tmp.filePath(QStringLiteral("data")));
+        // A CLI that stays running: tool calls only run while the turn is.
+#ifdef Q_OS_WIN
+        const QString cli = tmp.filePath(QStringLiteral("claude.cmd"));
+        const QByteArray script = "@echo off\r\nping -n 6 127.0.0.1 >nul\r\n";
+#else
+        const QString cli = tmp.filePath(QStringLiteral("claude"));
+        const QByteArray script = "#!/bin/sh\nsleep 5\n";
+#endif
+        QFile cliFile(cli);
+        TEST_ASSERT(cliFile.open(QIODevice::WriteOnly) && cliFile.write(script) == script.size());
+        cliFile.close();
+        cliFile.setPermissions(cliFile.permissions() | QFileDevice::ExeOwner | QFileDevice::ExeUser);
+        QtLLM::ClaudeCodeProtocol::setExecutablePath(cli);
+
+        QtLLM::ClaudeCodeProtocol protocol;
+        QList<quint64> abandoned;
+        QObject::connect(&protocol, &QtLLM::ProtocolBase::toolCallAbandoned,
+                         [&](quint64 callId) { abandoned << callId; });
+        int handlersReturned = 0;
+        protocol.setTools(
+            {QJsonObject{{"name", "slow"}, {"description", "d"},
+                         {"input_schema", QJsonObject{{"type", "object"}}}}},
+            {{"slow", [&](const QJsonObject&, QtLLM::ToolResultCallback done) {
+                 QEventLoop nested;
+                 QTimer::singleShot(400, &nested, &QEventLoop::quit);
+                 nested.exec();
+                 done(QJsonObject{{"status", "ok"}});
+                 ++handlersReturned;
+             }}});
+        protocol.beginTurn(QStringLiteral("hi"));   // starts the MCP endpoint, writes its config
+
+        const QStringList configs = QDir(QtLLM::ClaudeCodeProtocol::workingDirectory())
+                                        .entryList({QStringLiteral("*-mcp.json")}, QDir::Files);
+        TEST_ASSERT(!configs.isEmpty());
+        QFile configFile(QDir(QtLLM::ClaudeCodeProtocol::workingDirectory()).filePath(configs.first()));
+        TEST_ASSERT(configFile.open(QIODevice::ReadOnly));
+        const QJsonObject server = QJsonDocument::fromJson(configFile.readAll())
+                                       .object()["mcpServers"].toObject()["qtllm"].toObject();
+        const quint16 port = QUrl(server["url"].toString()).port();
+        const QByteArray auth = server["headers"].toObject()["Authorization"].toString().toLatin1();
+
+        // Two parallel calls of the same tool on two connections; only the
+        // first connection is closed.
+        QTcpSocket socket;
+        QTcpSocket other;
+        const QByteArray body =
+            R"({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"slow","arguments":{}}})";
+        for (QTcpSocket* s : {&socket, &other}) {
+            s->connectToHost(QHostAddress::LocalHost, port);
+            TEST_ASSERT(s->waitForConnected(3000));
+            s->write("POST /mcp HTTP/1.1\r\nAuthorization: " + auth + "\r\nContent-Length: "
+                     + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+        }
+
+        QEventLoop loop;
+        QTimer::singleShot(100, &loop, [&]() { socket.disconnectFromHost(); });   // handlers are in their loops
+        QTimer::singleShot(900, &loop, &QEventLoop::quit);
+        loop.exec();
+
+        TEST_COMPARE(handlersReturned, 2);
+        TEST_COMPARE(abandoned.size(), 1);   // not the call of the connection that stayed open
     }
 };
 

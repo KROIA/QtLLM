@@ -161,6 +161,7 @@ struct ToolCompletion::State
     std::function<void(const QJsonObject&)> deliver;   // runs on the GUI thread
     std::atomic<bool>                       finished{false};
     bool                                    turnCall = false;
+    quint64                                 protocolCallId = 0;   // ClaudeCodeProtocol::currentToolCallId(); 0 = none
     QMutex                                  cancelMutex;
     std::function<void()>                   onCancelled;
     bool                                    cancelled = false;   // under cancelMutex
@@ -379,6 +380,16 @@ void Client::connectProtocol()
     connect(m_protocol, &ProtocolBase::toolCompleted, this, [this](const QString& name, const QJsonObject& result) {
         if (!m_compacting)
             emit toolCompleted(name, result);
+    });
+    connect(m_protocol, &ProtocolBase::toolCallAbandoned, this, [this](quint64 callId) {
+        const QList<QSharedPointer<ToolCompletion::State>> pending = m_pendingAsyncCalls;
+        for (const QSharedPointer<ToolCompletion::State>& state : pending) {
+            // Like the timeout: onCancelled runs, and the error result lets
+            // the protocol emit toolCompleted() so the UI stops showing it.
+            if (state->protocolCallId == callId && state->drop())
+                state->deliver(toolError(QStringLiteral("caller closed the connection")));
+        }
+        pruneFinishedAsyncCalls();
     });
     connect(m_protocol, &ProtocolBase::errorOccurred,   this, &Client::onProtocolError);
     connect(m_protocol, &ProtocolBase::requestStarted,  this, &Client::requestStarted);
@@ -1231,6 +1242,13 @@ ToolCallHandler Client::wrapHandler(const QString& toolName, const RegisteredToo
 
     return [this, toolName, inner, asyncInner, timeoutMs, parameterSchema, toolLimit, countInTurn, askConsent, turnCall]
            (const QJsonObject& input, ToolResultCallback reply) {
+        // Read first: the consent handler below may run an event loop in which
+        // other calls start. 0 for every provider but Claude Code.
+        quint64 protocolCallId = 0;
+        if (turnCall) {
+            if (auto* cc = qobject_cast<ClaudeCodeProtocol*>(m_protocol))
+                protocolCallId = cc->currentToolCallId();
+        }
         // Every way out: the application's filter first, then the size cap.
         const ToolResultCallback done = [this, toolName, toolLimit, reply](const QJsonObject& result) {
             reply(capResult(toolName, toolLimit, filteredResult(toolName, result)));
@@ -1290,6 +1308,7 @@ ToolCallHandler Client::wrapHandler(const QString& toolName, const RegisteredToo
         completion.d->toolName = toolName;
         completion.d->deliver = done;
         completion.d->turnCall = turnCall;
+        completion.d->protocolCallId = protocolCallId;
         pruneFinishedAsyncCalls();
         m_pendingAsyncCalls.append(completion.d);
         // Weak: an answered call must not stay in memory for the whole timeout;

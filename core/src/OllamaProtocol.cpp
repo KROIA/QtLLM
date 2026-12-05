@@ -245,6 +245,7 @@ void OllamaProtocol::sendRequest()
         m_streamError.clear();
         // Without tools there is no text tool call to hide.
         m_streamHolding = !m_toolHandlers.isEmpty();
+        m_streamEmitted = 0;
         m_transport->postStream(chatUrl, bytes, {});
     } else {
         m_transport->post(chatUrl, bytes, {});
@@ -282,11 +283,12 @@ void OllamaProtocol::handleStreamLine(const QByteArray& line)
     const QString text = message["content"].toString();
     if (!text.isEmpty()) {
         m_streamContent += text;
-        // Held back while it may be a tool call written as text, which must
-        // not show up in the chat.
-        if (!m_streamHolding || !mayBeTextToolCall(m_streamContent)) {
-            const QString delta = m_streamHolding ? m_streamContent : text;
-            m_streamHolding = false;
+        // Held back from where it may be a tool call written as text, which
+        // must not show up in the chat.
+        const int upTo = m_streamHolding ? streamableLength(m_streamContent, false, m_toolHandlers.keys(), m_streamEmitted) : int(m_streamContent.size());
+        if (upTo > m_streamEmitted) {
+            const QString delta = m_streamContent.mid(m_streamEmitted, upTo - m_streamEmitted);
+            m_streamEmitted = upTo;
             const quint64 cancelCount = m_cancelCount;
             emit responseDelta(delta);
             if (cancelCount != m_cancelCount)
@@ -323,12 +325,13 @@ void OllamaProtocol::onStreamFinished()
         return;
     }
     // Held text that turns out to be no tool call is the answer after all.
-    if (m_streamHolding && !m_streamContent.isEmpty()
+    if (m_streamHolding && m_streamEmitted < m_streamContent.size()
         && (!m_streamToolCalls.isEmpty()
             || parseTextToolCalls(m_streamContent, m_toolHandlers.keys()).isEmpty())) {
-        m_streamHolding = false;
+        const QString tail = m_streamContent.mid(m_streamEmitted);
+        m_streamEmitted = int(m_streamContent.size());
         const quint64 cancelCount = m_cancelCount;
-        emit responseDelta(m_streamContent);
+        emit responseDelta(tail);
         if (cancelCount != m_cancelCount)
             return;
     }
@@ -506,12 +509,14 @@ void OllamaProtocol::processResponse(const QJsonObject& responseJson)
 
     // Some local models write the call as text instead of tool_calls.
     if (toolCalls.isEmpty()) {
-        for (const TextToolCall& call : parseTextToolCalls(text, m_toolHandlers.keys())) {
+        QString prose;
+        for (const TextToolCall& call : parseTextToolCalls(text, m_toolHandlers.keys(), false, m_toolSchemas)) {
             toolCalls.append(QJsonObject{{"function", QJsonObject{{"name", call.name},
                                                                   {"arguments", call.arguments}}}});
+            prose += call.prose;
         }
         if (!toolCalls.isEmpty())
-            text.clear();
+            text = prose;
     }
 
     if (!toolCalls.isEmpty()) {

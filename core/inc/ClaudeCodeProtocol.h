@@ -64,6 +64,12 @@ public:
     void fetchModels() override;
     QJsonArray conversationMessages() const override;
 
+    // Id of the tool call whose handler is being started right now (valid
+    // only inside that handler call, read it before doing anything that runs
+    // an event loop); 0 otherwise. Client uses it to cancel a call whose
+    // connection the CLI closed (toolCallAbandoned).
+    quint64 currentToolCallId() const { return m_startingCallId; }
+
     // Full path of the `claude` executable, empty when it is not installed.
     // Looked up in this order: setExecutablePath(), the environment variable
     // QTLLM_CLAUDE_EXECUTABLE, PATH, ~/.local/bin. An explicit path may omit
@@ -120,6 +126,9 @@ private:
     QString                    m_mcpConfigPath;
     QHash<QTcpSocket*, QByteArray> m_socketBuffers;
     QHash<QTcpSocket*, bool>       m_socketBusy;
+    QHash<QTcpSocket*, quint64>    m_socketCall;   // id of the call a socket's request waits for
+    quint64                        m_nextCallId = 1;
+    quint64                        m_startingCallId = 0;
 
     bool            m_turnInProgress = false;
     QQueue<QString> m_pendingTurns;

@@ -81,7 +81,7 @@ namespace QtLLM
     // The "compress" glyph: two arrows pushing towards a bar between them.
     // Painted rather than loaded, so it takes the theme's text colour and is
     // sharp at any scale factor.
-    static QIcon compactIcon(const QColor& color)
+    static QPixmap compactPixmap(const QColor& color)
     {
         const int size = 64;
         QPixmap pixmap(size, size);
@@ -102,7 +102,23 @@ namespace QtLLM
         arrow(6, mid - 9);            // from the top, down to the bar
         arrow(size - 6, mid + 9);     // from the bottom, up to the bar
         painter.end();
-        return QIcon(pixmap);
+        return pixmap;
+    }
+
+    static QIcon compactIcon(const QPalette& palette)
+    {
+        QIcon icon;
+        icon.addPixmap(compactPixmap(palette.color(QPalette::Active, QPalette::ButtonText)), QIcon::Normal);
+        icon.addPixmap(compactPixmap(palette.color(QPalette::Disabled, QPalette::ButtonText)), QIcon::Disabled);
+        return icon;
+    }
+
+    void ChatDockWidget::changeEvent(QEvent* event)
+    {
+        QDockWidget::changeEvent(event);
+        if ((event->type() == QEvent::PaletteChange ||
+             event->type() == QEvent::ApplicationPaletteChange) && m_compactButton)
+            m_compactButton->setIcon(compactIcon(palette()));
     }
 
     ChatDockWidget::ChatDockWidget(QWidget* parent)
@@ -188,7 +204,7 @@ namespace QtLLM
         contextRow->addWidget(m_contextBar, 1);
 
         m_compactButton = new QPushButton(m_centralWidget);
-        m_compactButton->setIcon(compactIcon(palette().color(QPalette::ButtonText)));
+        m_compactButton->setIcon(compactIcon(palette()));
         m_compactButton->setFixedWidth(28);
         m_compactButton->setObjectName("qtllm_compactButton");
         m_compactButton->setToolTip(tr(

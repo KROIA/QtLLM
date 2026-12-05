@@ -136,7 +136,8 @@ private:
     QJsonArray      m_streamToolCalls;
     QJsonObject     m_streamFinal;          // the "done": true line (token counts)
     QString         m_streamError;
-    bool            m_streamHolding = false;    // content not yet emitted, see mayBeTextToolCall()
+    bool            m_streamHolding = false;    // content may be held back, see streamableLength()
+    int             m_streamEmitted = 0;        // leading characters of m_streamContent already emitted
 
     // Stats tracking
     QElapsedTimer m_turnTimer;

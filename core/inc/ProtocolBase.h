@@ -132,15 +132,30 @@ public:
     // the JSON means no call. `bareOnly` accepts only the whole text being
     // one call object - for hosted APIs, which return structured calls, so
     // that a fenced example the user asked for is not run.
+    // Also accepted (not with `bareOnly`): the XML form of Qwen3-Coder,
+    // <function=NAME><parameter=KEY>VALUE</parameter></function>, with or
+    // without <tool_call> and with prose before it (returned as the first
+    // call's `prose`, to stay the answer text). Values are JSON when they
+    // parse, else strings; a parameter typed "string" in `toolSchemas`
+    // (OpenAI format) always stays a string.
     struct TextToolCall
     {
         QString     name;
         QJsonObject arguments;
+        QString     prose;
     };
     static QList<TextToolCall> parseTextToolCalls(const QString& text, const QStringList& knownTools,
-                                                  bool bareOnly = false);
+                                                  bool bareOnly = false,
+                                                  const QList<QJsonObject>& toolSchemas = {});
     // false once streamed answer text `text` can no longer become such a call.
     static bool mayBeTextToolCall(const QString& text, bool bareOnly = false);
+    // How many leading characters of the streamed answer `text` may be shown
+    // now: 0 while the whole text may be a call, else everything before the
+    // first <function= / <tool_call> that may still become a call of one of
+    // `knownTools` (or a trailing partial prefix of them). `from`: the text
+    // before it was already shown, so only the end needs a scan.
+    static int streamableLength(const QString& text, bool bareOnly = false,
+                                const QStringList& knownTools = {}, int from = 0);
 
 signals:
     // Emitted when fetchModels() completes. An empty list is either a failed
@@ -159,6 +174,11 @@ signals:
     void reasoningDelta(const QString& text);
     void toolInvoked(const QString& toolName, const QJsonObject& input);
     void toolCompleted(const QString& toolName, const QJsonObject& result);
+    // The caller of a still unanswered tool call went away (Claude Code CLI
+    // closed the connection, e.g. after its own tool timeout). `callId` is the
+    // ClaudeCodeProtocol::currentToolCallId() the call was started with;
+    // Client drops that one asynchronous call (ToolCompletion::onCancelled).
+    void toolCallAbandoned(quint64 callId);
     void errorOccurred(const QString& message);
     // A turn failed at the network level (no connection, no or a broken
     // answer from the transport) - emitted just before errorOccurred(). Not

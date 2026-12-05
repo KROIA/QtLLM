@@ -4,6 +4,10 @@
 #include "QtLLM.h"
 #include <QObject>
 #include <QString>
+#include <QApplication>
+#include <QPushButton>
+#include <QImage>
+#include <QPalette>
 
 // Prompt injection: application code placing a prompt into the conversation
 // so it reads exactly as if the user had typed it.
@@ -18,6 +22,7 @@ public:
         ADD_TEST(TST_ChatDockWidget::testSubmitPromptRejectsEmptyText);
         ADD_TEST(TST_ChatDockWidget::testSubmitPromptRefusedWhileLoading);
         ADD_TEST(TST_ChatDockWidget::testSetInputTextDoesNotSend);
+        ADD_TEST(TST_ChatDockWidget::testCompactIconFollowsPalette);
     }
 
 private:
@@ -84,6 +89,45 @@ private:
 
         TEST_ASSERT_EQUAL(emissions, 0);
         TEST_ASSERT_EQUAL(dock.inputText(), QString("a suggested draft"));
+    }
+
+
+    // Colour of the glyph's centre pixel (on the bar) for an icon mode.
+    static QColor glyphColor(QPushButton* button, QIcon::Mode mode)
+    {
+        const QImage img = button->icon().pixmap(QSize(64, 64), mode).toImage();
+        const QColor c = img.pixelColor(img.width() / 2, img.height() / 2);
+        return QColor(c.red(), c.green(), c.blue());
+    }
+
+    TEST_FUNCTION(testCompactIconFollowsPalette)
+    {
+        TEST_START;
+
+        const QPalette saved = QApplication::palette();
+        QtLLM::ChatDockWidget dock;
+        auto* button = dock.findChild<QPushButton*>("qtllm_compactButton");
+        TEST_ASSERT_TRUE(button != nullptr);
+
+        const QColor light(240, 240, 240), dark(20, 20, 20);
+        const QColor lightDis(200, 200, 200), darkDis(60, 60, 60);
+        auto apply = [](const QColor& on, const QColor& off) {
+            QPalette p = QApplication::palette();
+            p.setColor(QPalette::ButtonText, on);
+            p.setColor(QPalette::Disabled, QPalette::ButtonText, off);
+            QApplication::setPalette(p);
+        };
+
+        apply(light, lightDis);
+        TEST_ASSERT_TRUE(glyphColor(button, QIcon::Normal) == light);
+        apply(dark, darkDis);
+        TEST_ASSERT_TRUE(glyphColor(button, QIcon::Normal) == dark);
+        TEST_ASSERT_TRUE(glyphColor(button, QIcon::Disabled) == darkDis);
+        apply(light, lightDis);
+        TEST_ASSERT_TRUE(glyphColor(button, QIcon::Normal) == light);
+        TEST_ASSERT_TRUE(glyphColor(button, QIcon::Disabled) == lightDis);
+
+        QApplication::setPalette(saved);
     }
 
 };

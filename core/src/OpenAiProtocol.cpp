@@ -243,6 +243,7 @@ void OpenAiProtocol::resetStreamState()
     m_streamDone = false;
     // Without tools there is no text tool call to hide.
     m_streamHolding = !m_toolHandlers.isEmpty();
+    m_streamEmitted = 0;
 }
 
 void OpenAiProtocol::onStreamChunk(const QByteArray& data)
@@ -300,13 +301,16 @@ void OpenAiProtocol::handleStreamLine(const QByteArray& line)
     const QString text = delta["content"].toString();
     if (!text.isEmpty()) {
         m_streamContent += text;
-        // Held back while it may be a tool call written as text, which must
-        // not show up in the chat.
-        if (!m_streamHolding || !mayBeTextToolCall(m_streamContent, bareTextToolCallsOnly(m_baseUrl))) {
-            const QString held = m_streamHolding ? m_streamContent : text;
-            m_streamHolding = false;
+        // Held back from where it may be a tool call written as text, which
+        // must not show up in the chat.
+        const int upTo = m_streamHolding ? streamableLength(m_streamContent, bareTextToolCallsOnly(m_baseUrl),
+                                                                  m_toolHandlers.keys(), m_streamEmitted)
+                                         : int(m_streamContent.size());
+        if (upTo > m_streamEmitted) {
+            const QString chunk = m_streamContent.mid(m_streamEmitted, upTo - m_streamEmitted);
+            m_streamEmitted = upTo;
             const quint64 cancelCount = m_cancelCount;
-            emit responseDelta(held);
+            emit responseDelta(chunk);
             if (cancelCount != m_cancelCount)
                 return;
         }
@@ -370,13 +374,14 @@ void OpenAiProtocol::onStreamFinished()
     }
     // Held text that turns out to be no tool call is the answer after all;
     // the same test as processResponse().
-    if (m_streamHolding && !m_streamContent.isEmpty()
+    if (m_streamHolding && m_streamEmitted < m_streamContent.size()
         && (!m_streamCalls.isEmpty() || m_streamFinishReason == QLatin1String("length")
             || parseTextToolCalls(m_streamContent, m_toolHandlers.keys(),
                                   bareTextToolCallsOnly(m_baseUrl)).isEmpty())) {
-        m_streamHolding = false;
+        const QString tail = m_streamContent.mid(m_streamEmitted);
+        m_streamEmitted = int(m_streamContent.size());
         const quint64 cancelCount = m_cancelCount;
-        emit responseDelta(m_streamContent);
+        emit responseDelta(tail);
         if (cancelCount != m_cancelCount)
             return;
     }
@@ -504,8 +509,10 @@ void OpenAiProtocol::processResponse(const QJsonObject& responseJson)
 
     // Some local models write the call as text instead of tool_calls.
     if (toolCalls.isEmpty() && finish != QLatin1String("length")) {
+        QString prose;
         for (const TextToolCall& call : parseTextToolCalls(text, m_toolHandlers.keys(),
-                                                           bareTextToolCallsOnly(m_baseUrl))) {
+                                                           bareTextToolCallsOnly(m_baseUrl), m_toolSchemas)) {
+            prose += call.prose;
             toolCalls.append(QJsonObject{
                 {"id", QStringLiteral("call_fallback_") + QUuid::createUuid().toString(QUuid::Id128).left(24)},
                 {"type", "function"},
@@ -514,7 +521,7 @@ void OpenAiProtocol::processResponse(const QJsonObject& responseJson)
                                                                              .toJson(QJsonDocument::Compact))}}}});
         }
         if (!toolCalls.isEmpty())
-            text.clear();
+            text = prose;
     }
 
     // Decided by the calls themselves: some servers report "stop" with them.

@@ -109,7 +109,8 @@ private:
     QString                m_streamFinishReason;
     QString                m_streamError;
     bool                   m_streamDone = false;
-    bool                   m_streamHolding = false;   // content not yet emitted, see mayBeTextToolCall()
+    bool                   m_streamHolding = false;   // content may be held back, see streamableLength()
+    int                    m_streamEmitted = 0;       // leading characters of m_streamContent already emitted
 
     QString                    m_baseUrl;
     QString                    m_apiKey;
