@@ -82,6 +82,14 @@ public:
     static void    setExecutablePath(const QString& path);
     static QString executablePath();
 
+    // Process-wide: how long the CLI waits for one of the application's tools
+    // before it gives up and closes the call (MCP_TOOL_TIMEOUT, milliseconds),
+    // e.g. so a user who reads a consent dialog for a while is not cut off.
+    // 0 (default) = the CLI's own default, or MCP_TOOL_TIMEOUT from the
+    // environment. Applies to turns started afterwards. GUI thread only.
+    static void setMcpToolTimeout(int milliseconds);
+    static int  mcpToolTimeout();
+
     // Directory the CLI runs in: dataDirectory() + "/claude-code". Created
     // by the call.
     static QString workingDirectory();

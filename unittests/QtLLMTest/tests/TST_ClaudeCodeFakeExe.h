@@ -39,6 +39,7 @@ private:
         ~StateGuard()
         {
             QtLLM::ClaudeCodeProtocol::setExecutablePath(QString());
+            QtLLM::ClaudeCodeProtocol::setMcpToolTimeout(0);
             QtLLM::setDataDirectory(QString());
             if (env.isNull())
                 qunsetenv("QTLLM_CLAUDE_EXECUTABLE");
@@ -61,6 +62,7 @@ private:
                                   "echo " + auth + "\r\n"
                                   "exit /b 0\r\n"
                                   ")\r\n"
+                                  ">\"%~dp0mcp_timeout.txt\" echo %MCP_TOOL_TIMEOUT%\r\n"
                                   "echo " + init + "\r\n"
                                   "echo " + delta + "\r\n"
                                   "echo " + result + "\r\n";
@@ -68,6 +70,7 @@ private:
         const QString path = dir.filePath(QStringLiteral("claude"));
         const QByteArray script = "#!/bin/sh\n"
                                   "if [ \"$1\" = \"auth\" ]; then echo '" + auth + "'; exit 0; fi\n"
+                                  "echo \"$MCP_TOOL_TIMEOUT\" > \"$(dirname \"$0\")/mcp_timeout.txt\"\n"
                                   "echo '" + init + "'\n"
                                   "echo '" + delta + "'\n"
                                   "echo '" + result + "'\n";
@@ -155,6 +158,7 @@ private:
         TEST_ASSERT(tmp.isValid());
         QtLLM::setDataDirectory(tmp.filePath(QStringLiteral("data")));
         QtLLM::ClaudeCodeProtocol::setExecutablePath(writeFakeCli(tmp));
+        QtLLM::ClaudeCodeProtocol::setMcpToolTimeout(600000);
 
         QString text;
         QString error;
@@ -176,6 +180,11 @@ private:
 
         TEST_ASSERT_M(error.isEmpty(), ("error: " + error).toStdString().c_str());
         TEST_COMPARE(text, QString("Hello from fake"));
+
+        // setMcpToolTimeout() reaches the CLI as MCP_TOOL_TIMEOUT.
+        QFile timeoutFile(tmp.filePath(QStringLiteral("mcp_timeout.txt")));
+        TEST_ASSERT(timeoutFile.open(QIODevice::ReadOnly));
+        TEST_COMPARE(QString::fromLocal8Bit(timeoutFile.readAll()).trimmed(), QString("600000"));
     }
 
     // A tool handler running a modal loop while the CLI closes its connection:

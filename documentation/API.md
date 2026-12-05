@@ -60,6 +60,7 @@ The `claude` executable for `Provider::ClaudeCode` is resolved by `ClaudeCodePro
 | Static function of `ClaudeCodeProtocol` | Description |
 |---|---|
 | `setExecutablePath(const QString&)` | Process-wide override, e.g. a bundled or non-standard install (on Windows `claude.cmd` / `claude.exe`). Empty (default) = look it up. GUI thread only |
+| `setMcpToolTimeout(int ms)` / `mcpToolTimeout()` | Process-wide: how long the CLI waits for one of the application's tools before it closes the call (sets `MCP_TOOL_TIMEOUT` for the CLI), e.g. so a user reading a consent dialog is not cut off; a call cut off anyway is cancelled (`ToolCompletion::onCancelled()`). 0 (default) = the CLI's default or `MCP_TOOL_TIMEOUT` from the environment. Applies to turns started afterwards. GUI thread only |
 | `executablePath()` | The override set above |
 | `findExecutable()` | Full path used, in this order: `setExecutablePath()`, the environment variable `QTLLM_CLAUDE_EXECUTABLE`, `PATH`, `~/.local/bin`. An explicit path (setter or variable) may omit the extension on Windows (`C:/tools/claude` finds `claude.exe` / `claude.cmd`); one that names no executable gives an empty result instead of falling back to the search |
 | `workingDirectory()` | `dataDirectory() + "/claude-code"`, where the CLI runs |

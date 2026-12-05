@@ -22,6 +22,7 @@ namespace {
 const char* const kMcpServerName = "qtllm";
 
 QString s_executablePath;
+int     s_mcpToolTimeout = 0;
 
 // Aliases the CLI resolves to the newest model of each family.
 const QStringList kModelAliases = {QStringLiteral("sonnet"), QStringLiteral("opus"),
@@ -109,6 +110,8 @@ QString ClaudeCodeProtocol::workingDirectory()
 
 void ClaudeCodeProtocol::setExecutablePath(const QString& path) { s_executablePath = path; }
 QString ClaudeCodeProtocol::executablePath()                     { return s_executablePath; }
+void ClaudeCodeProtocol::setMcpToolTimeout(int milliseconds)    { s_mcpToolTimeout = qMax(0, milliseconds); }
+int  ClaudeCodeProtocol::mcpToolTimeout()                        { return s_mcpToolTimeout; }
 
 QString ClaudeCodeProtocol::findExecutable()
 {
@@ -347,7 +350,10 @@ void ClaudeCodeProtocol::startNewTurn(const QString& userMessage)
 
     m_process = new QProcess(this);
     m_process->setWorkingDirectory(dir);
-    m_process->setProcessEnvironment(subscriptionEnvironment());
+    QProcessEnvironment env = subscriptionEnvironment();
+    if (s_mcpToolTimeout > 0)
+        env.insert(QStringLiteral("MCP_TOOL_TIMEOUT"), QString::number(s_mcpToolTimeout));
+    m_process->setProcessEnvironment(env);
     QProcess* process = m_process;
     connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
             [this, process](int exitCode, QProcess::ExitStatus) {
