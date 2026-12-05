@@ -88,7 +88,7 @@ Detailed documentation is in the [`documentation/`](documentation/) folder:
 
 | Version | Highlights |
 |---|---|
-| [Unreleased 1.4.0](changelogs/unreleased.md) | Claude Code tool-call crash fix, Qwen3-Coder XML tool calls, Compact icon follows the palette |
+| [1.4.0](changelogs/1.4.0.md) | Claude Code tool-call crash fix, Qwen3-Coder XML tool calls, Compact icon follows the palette |
 | [1.3.0](changelogs/1.3.0.md) | Reasoning card, server-side compaction, append-only system prompt updates, async dialog tools, Ollama vision and thinking, overlay over native children, text tool-call recovery for local models, Qt 6 preset |
 | [1.2.0](changelogs/1.2.0.md) | Data directory, credential store, content-anchored bubbles, tool-result filter, cancellable background tools, Claude CLI path, translations; no auto pricing download |
 | [1.1.0](changelogs/1.1.0.md) | `Client` busy / availability state, `responseFailed`, reliable `cancelRequest()`; `AppKnowledge` bulk topics |
