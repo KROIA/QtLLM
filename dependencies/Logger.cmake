@@ -5,7 +5,7 @@ function(dep LIBRARY_MACRO_NAME SHARED_LIB STATIC_LIB STATIC_PROFILE_LIB INCLUDE
     set(LIB_NAME Logger)
     set(LIB_MACRO_NAME LOGGER_LIBRARY_AVAILABLE)
     set(GIT_REPO https://github.com/KROIA/Logger.git)
-    set(GIT_TAG main)
+    set(GIT_TAG 6a434371ba563bb7f554c4eb45c3c7388d6992d5)  # clm-frozen: main
 	set(NO_EXAMPLES True)	
 	set(NO_UNITTESTS True)
 	set(ADDITIONAL_INCLUDE_PATHS )
