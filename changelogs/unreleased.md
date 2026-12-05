@@ -19,6 +19,7 @@
 | ![improvement] | `ask_user_question` and the dialog built-ins (`file_dialog`, `show_message`, `pick_color`, the filesystem consent dialog of `list_directory` / `read_text_file` / `write_text_file`) are asynchronous tools now: no nested event loop while the model waits, dialogs open window-modal with `open()`. Cancelling the turn, the timeout (24 hours for these tools) or destroying the client closes an open dialog or interview card. Tool names, schemas and results are unchanged (QL-19) |
 | ![improvement] | `find_tools` and `app_help_search` find paraphrased queries: word forms meet ("removing" / "remove"), filler words are ignored, common synonyms apply (delete/remove, image/picture, chart/graph, ...), and words match by stem instead of any substring (longer stems also match the start of a word; "a" no longer scores every tool). Hit@3 for paraphrased queries measured in `TST_ToolSearch`: find_tools 12/13 (92%) paraphrased, 9/12 (75%) held out (38% before); app_help_search 6/6 (QL-25) |
 | ![improvement] | A system prompt changed mid-conversation no longer rewrites `system`: Claude (API, Foundry), Ollama and OpenAI-compatible providers keep the prompt the conversation opened with and put the full new prompt in a `<system-prompt-update>` block at the start of the next user message, so tools, system prompt and earlier messages stay a cached prefix and Claude's thinking blocks stay valid. Sent once per change, again after cancel, compaction or `removeLastExchange()` dropped it; `clearConversation()` folds it back into `system`; `conversationHistory()` hides it. Claude Code is unchanged (QL-18) |
+| ![improvement] | Tests: the OpenAI integration tests run against any OpenAI-compatible server via `QTLLM_OPENAI_BASE_URL`, `QTLLM_OPENAI_MODEL`, `QTLLM_OPENAI_VISION_MODEL`, `QTLLM_OPENAI_REASONING_MODEL`; no API key needed with a custom base URL (e.g. Ollama `http://localhost:11434/v1`) (QL-28) |
 
 ## Fixed
 
@@ -26,6 +27,7 @@
 |---:|---|
 | ![bugfix] | Strict tool schemas (`Tool::setStrict(true)`) were rejected by the Claude API: every property carried `"items": null`, `maxItems` / `minItems` > 1 went out, and optional enums used a type list next to the enum. They now move into the description or become `anyOf [enum, null]`; checked against the live API (QL-27) |
 | ![bugfix] | OpenAI-compatible providers ignored cached prompt tokens: `usage.prompt_tokens_details.cached_tokens` now counts as cache-read tokens (input = prompt - cached) in stats and cost, and the list of request fields the server rejected is cleared when the model changes (QL-28) |
+| ![bugfix] | The save icon looked wrong in dark mode: its enclosed transparent areas (label, shutter window) showed the dark background; they are opaque white now (QL-33) |
 
 [feature]:     https://img.shields.io/badge/feature-10b981?style=flat-square
 [improvement]: https://img.shields.io/badge/improvement-0ea5e9?style=flat-square

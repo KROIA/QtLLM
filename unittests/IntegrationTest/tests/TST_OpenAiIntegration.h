@@ -14,6 +14,9 @@
 
 // Provider::OpenAI against the real api.openai.com (QL-28). Needs OPENAI_API_KEY;
 // skipped without it. Few, small requests on cheap models.
+// Any OpenAI-compatible server (e.g. Ollama http://localhost:11434/v1) via
+// QTLLM_OPENAI_BASE_URL (key optional then), QTLLM_OPENAI_MODEL,
+// QTLLM_OPENAI_VISION_MODEL and QTLLM_OPENAI_REASONING_MODEL.
 class TST_OpenAiIntegration : public UnitTest::Test
 {
     TEST_CLASS(TST_OpenAiIntegration)
@@ -30,15 +33,30 @@ public:
 
 private:
 
-    static const char* baseUrl() { return "https://api.openai.com/v1"; }
-
-    // The key goes straight into the Client - never printed.
-    static QString apiKeyOrSkip()
+    static QString env(const char* name, const QString& fallback)
     {
-        const QString key = QString::fromUtf8(qgetenv("OPENAI_API_KEY"));
-        if (key.isEmpty())
-            std::cout << "  Skipping: OPENAI_API_KEY not set\n";
-        return key;
+        const QString value = QString::fromUtf8(qgetenv(name));
+        return value.isEmpty() ? fallback : value;
+    }
+
+    // Relaxes assertions on OpenAI-only behaviour (usage fields) for other servers.
+    static bool isCustomServer() { return !qgetenv("QTLLM_OPENAI_BASE_URL").isEmpty(); }
+    static QString baseUrl() { return env("QTLLM_OPENAI_BASE_URL", "https://api.openai.com/v1"); }
+    static QString textModel() { return env("QTLLM_OPENAI_MODEL", "gpt-4o-mini"); }
+    static QString visionModel() { return env("QTLLM_OPENAI_VISION_MODEL", textModel()); }
+    static QString reasoningModel() { return env("QTLLM_OPENAI_REASONING_MODEL", env("QTLLM_OPENAI_MODEL", "gpt-5-nano")); }
+
+    // The key goes straight into the Client - never printed. An empty key
+    // sends no Authorization header, which local servers accept.
+    static bool apiKeyOrSkip(QString& key, const QString& model)
+    {
+        key = QString::fromUtf8(qgetenv("OPENAI_API_KEY"));
+        if (key.isEmpty() && !isCustomServer()) {
+            std::cout << "  Skipping: neither OPENAI_API_KEY nor QTLLM_OPENAI_BASE_URL set\n";
+            return false;
+        }
+        std::cout << "  Server: " << baseUrl().toStdString() << ", model: " << model.toStdString() << "\n";
+        return true;
     }
 
     struct Result
@@ -82,12 +100,12 @@ private:
     {
         TEST_START;
 
-        const QString key = apiKeyOrSkip();
-        if (key.isEmpty())
+        QString key;
+        if (!apiKeyOrSkip(key, textModel()))
             return;
 
         QtLLM::Client client(QtLLM::Provider::OpenAI, baseUrl(), key);
-        client.setModel("gpt-4o-mini");
+        client.setModel(textModel());
         client.setMaxTokens(32);
         client.setStreamingEnabled(false);
 
@@ -99,10 +117,13 @@ private:
         TEST_ASSERT(r.text.contains("pineapple", Qt::CaseInsensitive));
         TEST_COMPARE(r.deltas, 0);
         const QtLLM::UsageStats s = client.usageStats();
+        TEST_COMPARE(s.sessionTurnCount, 1);
+        // Compatible servers may omit or zero the usage object.
+        if (isCustomServer())
+            return;
         TEST_ASSERT(s.inputTokens > 0);
         TEST_ASSERT(s.outputTokens > 0);
         TEST_ASSERT(s.contextTokens > 0);
-        TEST_COMPARE(s.sessionTurnCount, 1);
         // Cost needs the online pricing table (no built-in OpenAI prices).
         if (QtLLM::PricingRegistry::instance().pricingFor(client.model()).isValid()) {
             TEST_ASSERT(s.sessionCostUsd > 0.0);
@@ -116,12 +137,12 @@ private:
     {
         TEST_START;
 
-        const QString key = apiKeyOrSkip();
-        if (key.isEmpty())
+        QString key;
+        if (!apiKeyOrSkip(key, textModel()))
             return;
 
         QtLLM::Client client(QtLLM::Provider::OpenAI, baseUrl(), key);
-        client.setModel("gpt-4o-mini");
+        client.setModel(textModel());
         client.setMaxTokens(64);
         client.setStreamingEnabled(true);
 
@@ -135,6 +156,9 @@ private:
         TEST_ASSERT(r.deltas > 1);
         TEST_COMPARE(streamed, r.text);
         TEST_ASSERT(r.text.contains("10"));
+        // stream_options.include_usage is not honoured by every compatible server.
+        if (isCustomServer())
+            return;
         TEST_ASSERT(client.usageStats().inputTokens > 0);
         TEST_ASSERT(client.usageStats().outputTokens > 0);
     }
@@ -144,12 +168,12 @@ private:
     {
         TEST_START;
 
-        const QString key = apiKeyOrSkip();
-        if (key.isEmpty())
+        QString key;
+        if (!apiKeyOrSkip(key, textModel()))
             return;
 
         QtLLM::Client client(QtLLM::Provider::OpenAI, baseUrl(), key);
-        client.setModel("gpt-4o-mini");
+        client.setModel(textModel());
         client.setMaxTokens(128);
         // parallel_tool_calls=false goes into the request with tools.
         client.setParallelToolCalls(false);
@@ -185,12 +209,12 @@ private:
     {
         TEST_START;
 
-        const QString key = apiKeyOrSkip();
-        if (key.isEmpty())
+        QString key;
+        if (!apiKeyOrSkip(key, visionModel()))
             return;
 
         QtLLM::Client client(QtLLM::Provider::OpenAI, baseUrl(), key);
-        client.setModel("gpt-4o-mini");
+        client.setModel(visionModel());
         client.setMaxTokens(16);
         TEST_ASSERT(client.supportsImageInput());
 
@@ -216,12 +240,12 @@ private:
     {
         TEST_START;
 
-        const QString key = apiKeyOrSkip();
-        if (key.isEmpty())
+        QString key;
+        if (!apiKeyOrSkip(key, reasoningModel()))
             return;
 
         QtLLM::Client client(QtLLM::Provider::OpenAI, baseUrl(), key);
-        client.setModel("gpt-5-nano");
+        client.setModel(reasoningModel());
         // Reasoning tokens count against this limit too.
         client.setMaxTokens(2000);
         client.setStreamingEnabled(false);
@@ -233,7 +257,10 @@ private:
 
         TEST_ASSERT_M(r.error.isEmpty(), ("error: " + r.error).toStdString().c_str());
         TEST_ASSERT(r.text.contains("42"));
-        TEST_ASSERT(client.usageStats().outputTokens > 0);
+        // Compatible servers may omit or zero the usage object.
+        if (!isCustomServer()) {
+            TEST_ASSERT(client.usageStats().outputTokens > 0);
+        }
     }
 };
 
