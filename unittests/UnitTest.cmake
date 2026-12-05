@@ -5,7 +5,7 @@ function(dep LIBRARY_MACRO_NAME SHARED_LIB STATIC_LIB STATIC_PROFILE_LIB INCLUDE
     set(LIB_NAME UnitTest)		
     set(LIB_MACRO_NAME UNIT_TEST_LIBRARY_AVAILABLE)
     set(GIT_REPO https://github.com/KROIA/UnitTest.git)	
-    set(GIT_TAG 8916d7a51a130d9d6bb2f487bc61e1d804f903aa)  # clm-frozen: main		
+    set(GIT_TAG main)		
 	set(NO_EXAMPLES True)	
 	set(NO_UNITTESTS True)
 	set(ADDITIONAL_INCLUDE_PATHS )
