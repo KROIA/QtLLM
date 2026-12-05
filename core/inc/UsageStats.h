@@ -17,6 +17,7 @@ struct QT_LLM_API UsageStats
     // it: the last request's input (cached parts included) plus its answer.
     // Exact and free - no extra request. 0 = the provider did not report it.
     int    contextTokens            = 0;
+    double costUsd                  = 0.0; // estimated USD cost of this turn; 0 for local/flat-rate providers
 
     // Session totals (cumulative since construction or clearConversation)
     int    sessionInputTokens              = 0;

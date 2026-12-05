@@ -29,6 +29,10 @@
 | ![bugfix] | Strict tool schemas (`Tool::setStrict(true)`) were rejected by the Claude API: every property carried `"items": null`, `maxItems` / `minItems` > 1 went out, and optional enums used a type list next to the enum. They now move into the description or become `anyOf [enum, null]`; checked against the live API (QL-27) |
 | ![bugfix] | OpenAI-compatible providers ignored cached prompt tokens: `usage.prompt_tokens_details.cached_tokens` now counts as cache-read tokens (input = prompt - cached) in stats and cost, and the list of request fields the server rejected is cleared when the model changes (QL-28) |
 | ![bugfix] | The save icon looked wrong in dark mode: its enclosed transparent areas (label, shutter window) showed the dark background; they are opaque white now (QL-33) |
+| ![bugfix] | `setEffort()` on an OpenAI-compatible server whose model only knows thinking on/off (Ollama's `/v1`, e.g. `qwen3:4b`) failed the turn with `HTTP 400: think value "low" is not supported`; such a 400 now counts as rejection of `reasoning_effort`, which is left out from then on (QL-34) |
+| ![bugfix] | OpenAI cached prompt tokens were priced at Claude's 10 % of input when the pricing has no cache-read price; OpenAI-compatible providers now use 50 % (never understated), an explicit cache-read price (e.g. from LiteLLM) still wins. Claude is unchanged (QL-32) |
+| ![bugfix] | Usage-history samples of OpenAI-compatible turns had cost 0: each sample now takes the turn cost the protocol computed, new `UsageStats::costUsd` (QL-30) |
+| ![bugfix] | Keyword search (`find_tools`, `app_help_search`) missed short singular/plural and verb forms: "boxes" now finds "box", "uses" / "using" find "use" (QL-31) |
 
 [feature]:     https://img.shields.io/badge/feature-10b981?style=flat-square
 [improvement]: https://img.shields.io/badge/improvement-0ea5e9?style=flat-square

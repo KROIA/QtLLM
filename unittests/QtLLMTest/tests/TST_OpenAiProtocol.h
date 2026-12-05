@@ -31,8 +31,11 @@ public:
         ADD_TEST(TST_OpenAiProtocol::testVisionOffSendsNoPictures);
         ADD_TEST(TST_OpenAiProtocol::testRejectedStreamOptionsIsRetriedWithout);
         ADD_TEST(TST_OpenAiProtocol::testRejectedFieldsResetOnModelChange);
+        ADD_TEST(TST_OpenAiProtocol::testRejectedThinkIsRetriedWithoutEffort);
         ADD_TEST(TST_OpenAiProtocol::testCachedTokensPlain);
         ADD_TEST(TST_OpenAiProtocol::testCachedTokensStreamed);
+        ADD_TEST(TST_OpenAiProtocol::testCachedTokensCost);
+        ADD_TEST(TST_OpenAiProtocol::testUsageSampleHasTurnCost);
         ADD_TEST(TST_OpenAiProtocol::testHttpErrorRollsBackHistory);
         ADD_TEST(TST_OpenAiProtocol::testCancelTurn);
         ADD_TEST(TST_OpenAiProtocol::testModelList);
@@ -115,6 +118,23 @@ private:
     static QJsonArray messagesOf(const QJsonObject& body)
     {
         return body["messages"].toArray();
+    }
+
+    // 100 prompt tokens of which 64 cached, 7 completion tokens.
+    static QByteArray cachedCompletion(const QString& text)
+    {
+        return QJsonDocument(QJsonObject{
+            {"choices", QJsonArray{QJsonObject{
+                {"message", QJsonObject{{"role", "assistant"}, {"content", text}}},
+                {"finish_reason", "stop"}}}},
+            {"usage", QJsonObject{{"prompt_tokens", 100}, {"completion_tokens", 7},
+                                  {"prompt_tokens_details", QJsonObject{{"cached_tokens", 64}}}}}})
+            .toJson(QJsonDocument::Compact);
+    }
+
+    static bool nearlyEqual(double a, double b)
+    {
+        return qAbs(a - b) < 1e-12;
     }
 
     // Streaming is on by default; a server answering with plain JSON still works.
@@ -482,6 +502,26 @@ private:
         TEST_COMPARE(api.bodies.size(), 4);
     }
 
+    // QL-34: Ollama's /v1 maps reasoning_effort to "think" and names only that.
+    TEST_FUNCTION(testRejectedThinkIsRetriedWithoutEffort)
+    {
+        TEST_START;
+
+        FakeOpenAi api;
+        api.enqueue("{\"error\":{\"message\":\"think value \\\"low\\\" is not supported for this model\"}}", 400);
+        api.enqueue(FakeOpenAi::completion("ok"));
+        QtLLM::OpenAiProtocol protocol(api.baseUrl(), "");
+        protocol.setModel("m1");
+        protocol.setEffort(QtLLM::Effort::Low);
+
+        const Outcome outcome = ask(protocol, "hi");
+        TEST_ASSERT(outcome.errors.isEmpty());
+        TEST_COMPARE(outcome.response, QString("ok"));
+        TEST_COMPARE(api.bodies.size(), 2);
+        TEST_COMPARE(api.body(0)["reasoning_effort"].toString(), QString("low"));
+        TEST_ASSERT(!api.body(1).contains("reasoning_effort"));
+    }
+
     // QL-28: prompt_tokens includes cached_tokens; input counts only the uncached rest.
     TEST_FUNCTION(testCachedTokensPlain)
     {
@@ -534,6 +574,69 @@ private:
         TEST_COMPARE(outcome.stats.inputTokens, 18);
         TEST_COMPARE(outcome.stats.cacheReadInputTokens, 32);
         TEST_COMPARE(outcome.stats.contextTokens, 54);
+    }
+
+    // QL-32: without a known cache-read price, cached input costs 50% of input.
+    TEST_FUNCTION(testCachedTokensCost)
+    {
+        TEST_START;
+
+        QtLLM::PricingRegistry& registry = QtLLM::PricingRegistry::instance();
+        QtLLM::ModelPricing pricing;
+        pricing.inputPerMTok  = 10.0;
+        pricing.outputPerMTok = 20.0;
+        registry.setPricing("ql32-fallback", pricing);
+        pricing.cacheReadPerMTok = 1.0;
+        registry.setPricing("ql32-explicit", pricing);
+
+        FakeOpenAi api;
+        api.enqueue(cachedCompletion("a"));
+        api.enqueue(cachedCompletion("b"));
+        QtLLM::OpenAiProtocol protocol(api.baseUrl(), "");
+
+        protocol.setModel("ql32-fallback");
+        const Outcome fallback = ask(protocol, "hi");
+        TEST_ASSERT(fallback.errors.isEmpty());
+        TEST_ASSERT(nearlyEqual(fallback.stats.costUsd, (36 * 10.0 + 64 * 5.0 + 7 * 20.0) / 1e6));
+
+        protocol.setModel("ql32-explicit");
+        const Outcome explicitPrice = ask(protocol, "hi");
+        TEST_ASSERT(explicitPrice.errors.isEmpty());
+        TEST_ASSERT(nearlyEqual(explicitPrice.stats.costUsd, (36 * 10.0 + 64 * 1.0 + 7 * 20.0) / 1e6));
+
+        registry.clearCustomPricing();
+    }
+
+    // QL-30: the usage history records the turn cost the protocol computed.
+    TEST_FUNCTION(testUsageSampleHasTurnCost)
+    {
+        TEST_START;
+
+        QtLLM::ModelPricing pricing;
+        pricing.inputPerMTok  = 10.0;
+        pricing.outputPerMTok = 20.0;
+        QtLLM::PricingRegistry::instance().setPricing("m1", pricing);
+
+        FakeOpenAi api;
+        api.enqueue(cachedCompletion("Hi"));
+        QtLLM::Client client(QtLLM::Provider::OpenAI, api.baseUrl());
+        client.setModel("m1");
+
+        QtLLM::UsageStats stats;
+        bool done = false;
+        QObject::connect(&client, &QtLLM::Client::statsUpdated, [&](const QtLLM::UsageStats& s) {
+            stats = s;
+            done = true;
+        });
+        client.sendPrompt("hi");
+        TEST_ASSERT(spinUntil([&]() { return done; }));
+        QtLLM::PricingRegistry::instance().clearCustomPricing();
+
+        TEST_ASSERT(stats.costUsd > 0.0);
+        TEST_ASSERT(!client.usageHistory()->samples().isEmpty());
+        const QtLLM::UsageSample sample = client.usageHistory()->samples().last();
+        TEST_COMPARE(sample.provider, QString("openai"));
+        TEST_ASSERT(nearlyEqual(sample.costUsd, stats.costUsd));
     }
 
     TEST_FUNCTION(testHttpErrorRollsBackHistory)

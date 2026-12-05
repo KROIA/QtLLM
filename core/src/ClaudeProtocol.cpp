@@ -771,9 +771,10 @@ void ClaudeProtocol::finishTurn(const QString& text)
     m_sessionToolCalls                += m_turnToolCalls;
     ++m_sessionTurnCount;
 
-    m_sessionCostUsd += PricingRegistry::instance().estimateCostUsd(
+    const double turnCostUsd = PricingRegistry::instance().estimateCostUsd(
         m_model, m_turnInputTokens, m_turnOutputTokens,
         m_turnCacheReadInputTokens, m_turnCacheCreationInputTokens);
+    m_sessionCostUsd += turnCostUsd;
 
     qDebug() << "ClaudeProtocol turn stats:"
              << "in=" << m_turnInputTokens
@@ -789,6 +790,7 @@ void ClaudeProtocol::finishTurn(const QString& text)
     stats.toolCalls                = m_turnToolCalls;
     stats.durationMs               = m_turnTimer.elapsed();
     stats.contextTokens            = m_lastContextTokens;
+    stats.costUsd                  = turnCostUsd;
     stats.sessionInputTokens              = m_sessionInputTokens;
     stats.sessionOutputTokens             = m_sessionOutputTokens;
     stats.sessionCacheCreationInputTokens = m_sessionCacheCreationInputTokens;

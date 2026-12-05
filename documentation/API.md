@@ -853,6 +853,7 @@ struct UsageStats {
     int    toolCalls;     // tool invocations within this turn
     qint64 durationMs;    // wall-clock ms from first HTTP send to final response
     int    contextTokens; // conversation size after the turn as the provider counted it; 0 = not reported
+    double costUsd;       // estimated USD of this turn (also in the usage history); 0 for Ollama and Claude Code
 
     // Session cumulative totals
     int    sessionInputTokens;
@@ -890,7 +891,7 @@ The three parts always stay estimates: no tokenizer API breaks its count down by
 
 ### Cost estimation (Claude only)
 
-Cost is resolved through the [`PricingRegistry`](#qtllmpricingregistry) across all token categories (input, output, cache read ≈ 10 % of input, cache write ≈ 125 %). The first `Client` triggers `fetchOnlinePricing()` automatically (disk cache, weekly refresh); until it returns, a hard-coded table (Anthropic list prices, 2026-11) is used. Cache reads use the model's own rate where it differs from 10 %. Inject your own prices to override either. It is always an estimate — Anthropic has no billing/pricing API; verify against the [Anthropic pricing page](https://www.anthropic.com/pricing).
+Cost is resolved through the [`PricingRegistry`](#qtllmpricingregistry) across all token categories (input, output, cache read ≈ 10 % of input, cache write ≈ 125 %). The first `Client` triggers `fetchOnlinePricing()` automatically (disk cache, weekly refresh); until it returns, a hard-coded table (Anthropic list prices, 2026-11) is used. Cache reads use the model's own rate where it differs from 10 %. Inject your own prices to override either. OpenAI-compatible providers are priced the same way, except that cached input without a known cache-read price counts at 50 % of input (OpenAI's highest cached-input ratio, so the cost is never understated). It is always an estimate — Anthropic has no billing/pricing API; verify against the [Anthropic pricing page](https://www.anthropic.com/pricing).
 
 ---
 

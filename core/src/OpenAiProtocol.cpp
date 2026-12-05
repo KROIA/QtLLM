@@ -448,7 +448,12 @@ void OpenAiProtocol::handleError(int status, const QJsonObject& root, const QByt
     if (status == 400) {
         const QJsonObject sent = buildRequestBody();
         for (const char* field : {"stream_options", "reasoning_effort", "parallel_tool_calls"}) {
-            if (sent.contains(QLatin1String(field)) && message.contains(QLatin1String(field))) {
+            // Ollama maps reasoning_effort to "think" and names only that in its error
+            // ('think value "low" is not supported'); not just "think", which model
+            // names like "qwen3:4b-thinking" contain.
+            const bool named = message.contains(QLatin1String(field))
+                || (qstrcmp(field, "reasoning_effort") == 0 && message.contains(QLatin1String("think value")));
+            if (sent.contains(QLatin1String(field)) && named) {
                 m_rejectedFields.append(QLatin1String(field));
                 qDebug() << "OpenAiProtocol: endpoint rejects" << field << "- resending without it";
                 sendRequest();
@@ -689,10 +694,20 @@ void OpenAiProtocol::finishTurn(const QString& text)
     m_sessionOutputTokens    += m_turnOutputTokens;
     m_sessionToolCalls       += m_turnToolCalls;
     ++m_sessionTurnCount;
-    m_sessionCostUsd += PricingRegistry::instance().estimateCostUsd(
-        m_model, m_turnInputTokens, m_turnOutputTokens, m_turnCacheReadTokens);
+    ModelPricing pricing = PricingRegistry::instance().pricingFor(m_model);
+    // OpenAI bills cached input at 10-50% of input depending on the model;
+    // without a known price take 50% so the cost is never understated.
+    if (pricing.cacheReadPerMTok < 0.0)
+        pricing.cacheReadPerMTok = pricing.inputPerMTok * 0.5;
+    const double turnCostUsd = pricing.isValid()
+        ? (m_turnInputTokens * pricing.inputPerMTok
+         + m_turnCacheReadTokens * pricing.cacheReadPerMTok
+         + m_turnOutputTokens * pricing.outputPerMTok) / 1'000'000.0
+        : 0.0;
+    m_sessionCostUsd += turnCostUsd;
 
     UsageStats stats;
+    stats.costUsd             = turnCostUsd;
     stats.inputTokens         = m_turnInputTokens;
     stats.cacheReadInputTokens = m_turnCacheReadTokens;
     stats.sessionCacheReadInputTokens = m_sessionCacheReadTokens;

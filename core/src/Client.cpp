@@ -1828,16 +1828,7 @@ void Client::recordSample(const UsageStats& stats)
     sample.cacheCreationInputTokens = stats.cacheCreationInputTokens;
     sample.toolCalls                = stats.toolCalls;
     sample.durationMs               = stats.durationMs;
-
-    // Est. per-turn cost across all token categories, resolved through the
-    // PricingRegistry (custom resolver / injected / fetched / built-in).
-    // Ollama stays 0.
-    sample.costUsd = 0.0;
-    if (m_currentProvider == "claude") {
-        sample.costUsd = PricingRegistry::instance().estimateCostUsd(
-            m_currentModel, stats.inputTokens, stats.outputTokens,
-            stats.cacheReadInputTokens, stats.cacheCreationInputTokens);
-    }
+    sample.costUsd                  = stats.costUsd;
 
     m_usageHistory->append(sample);
 }

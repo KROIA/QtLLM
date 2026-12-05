@@ -283,6 +283,9 @@ private:
             addAppTool(client, "check_address", "Check address", "Forms",
                        "Check that a postal address is complete; does nothing when it is not.");
             addAppTool(client, "add_note", "Add note", "Editing", "Attach a note to the selection.");
+            addAppTool(client, "draw_frame", "Draw frame", "Editing", "Draws a box around a widget.");
+            addAppTool(client, "apply_template", "Apply template", "Document", "Start a document using a template.");
+            addAppTool(client, "change_case", "Change case", "Editing", "Change the case of the selected text.");
         };
 
         const QJsonObject german = findToolsResult(groesse, tools);
@@ -300,6 +303,18 @@ private:
         const QStringList note = names(findToolsResult("add a note", tools));
         TEST_ASSERT(note.contains("add_note"));
         TEST_ASSERT(!note.contains("check_address"));
+
+        // Short singular and plural meet (QL-31): "boxes" finds "box", "use" and
+        // "uses" find "using". "notes" is not "not", "thing" is not "the".
+        TEST_ASSERT(names(findToolsResult("boxes", tools)).contains("draw_frame"));
+        TEST_ASSERT(names(findToolsResult("use", tools)).contains("apply_template"));
+        TEST_ASSERT(names(findToolsResult("uses", tools)).contains("apply_template"));
+        const QStringList notes = names(findToolsResult("notes", tools));
+        TEST_ASSERT(notes.contains("add_note"));
+        TEST_ASSERT(!notes.contains("check_address"));
+        TEST_ASSERT(names(findToolsResult("thing", tools)).isEmpty());
+        // "-ses" plurals keep their "-se" singular: "cases" is "case", not "cas".
+        TEST_ASSERT(names(findToolsResult("cases", tools)).contains("change_case"));
 
         QtLLM::Client client("key");
         QtLLM::AppKnowledge knowledge(&client);

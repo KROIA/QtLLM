@@ -20,6 +20,22 @@ namespace QtLLM
         // keeps at least 4 letters, so "note" stays apart from "not".
         inline QString stem(const QString& word)
         {
+            // Short words meet their plural and "-ing"/"-ed" form on a 3 letter
+            // stem: "boxes" -> "box", "uses"/"using"/"used" -> "use". Only "-xes", as
+            // "cases"/"sizes" belong to "case"/"size". Not "this", "plus", "class",
+            // "news" or German "dies"/"eins"; "-ing"/"-ed" only after a vowel, so "thing" is
+            // not "the" and "need" is not "nee".
+            const int n = word.size();
+            if (n == 5 && word.endsWith(QLatin1String("es")) && word.at(2) == QLatin1Char('x'))
+                return word.left(3);
+            if (n == 4 && word.endsWith(QLatin1Char('s')) && !word.endsWith(QLatin1String("ss"))
+                && !word.endsWith(QLatin1String("us")) && !word.endsWith(QLatin1String("is"))
+                && word != QLatin1String("news") && word != QLatin1String("dies") && word != QLatin1String("eins"))
+                return word.left(3);
+            if (((n == 5 && word.endsWith(QLatin1String("ing"))) || (n == 4 && word.endsWith(QLatin1String("ed"))))
+                && QStringLiteral("aeiou").contains(word.at(0)))
+                return word.left(2) + QLatin1Char('e');
+
             static const QLatin1String suffixes[] = {QLatin1String("ies"), QLatin1String("ing"),
                                                      QLatin1String("ed"), QLatin1String("es"),
                                                      QLatin1String("s"), QLatin1String("e")};
