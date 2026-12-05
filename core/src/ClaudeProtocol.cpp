@@ -856,9 +856,23 @@ void ClaudeProtocol::processResponse(const QJsonObject& responseJson)
     // call serialized as plain JSON text. Detect and treat it exactly like a
     // real tool_use response instead of showing the raw JSON to the user.
     if (stopReason == "end_turn") {
-        QJsonArray fallback = extractFallbackToolUse(assembleText(content));
-        if (!fallback.isEmpty()) {
-            content    = fallback;
+        const QList<TextToolCall> calls = parseTextToolCalls(assembleText(content), m_toolHandlers.keys(), true);
+        if (!calls.isEmpty()) {
+            // The call text goes; other blocks (thinking) stay in front of the calls.
+            QJsonArray rebuilt;
+            for (const QJsonValue& val : content) {
+                if (val.toObject()["type"].toString() != QLatin1String("text"))
+                    rebuilt.append(val);
+            }
+            for (const TextToolCall& call : calls) {
+                rebuilt.append(QJsonObject{
+                    {"type", "tool_use"},
+                    // Unique per call: ids repeated across turns are rejected by the API.
+                    {"id", QStringLiteral("fallback_") + QUuid::createUuid().toString(QUuid::Id128)},
+                    {"name", call.name},
+                    {"input", call.arguments}});
+            }
+            content    = rebuilt;
             stopReason = "tool_use";
         }
     }
@@ -1092,32 +1106,6 @@ void ClaudeProtocol::finishToolRound(const QSharedPointer<ToolRound>& round)
     }
 
     sendRequest();
-}
-
-QJsonArray ClaudeProtocol::extractFallbackToolUse(const QString& text) const
-{
-    QJsonDocument doc = QJsonDocument::fromJson(text.trimmed().toUtf8());
-    if (!doc.isObject())
-        return {};
-
-    QJsonObject obj = doc.object();
-    QString name = obj["name"].toString();
-    if (name.isEmpty() || !m_toolHandlers.contains(name))
-        return {};
-
-    QJsonObject input = obj.contains("parameters") ? obj["parameters"].toObject()
-                       : obj.contains("input")      ? obj["input"].toObject()
-                       : obj.contains("arguments")   ? obj["arguments"].toObject()
-                       : QJsonObject();
-
-    QJsonObject block;
-    block["type"]  = "tool_use";
-    // Unique per call: ids repeated across turns are rejected by the API.
-    block["id"]    = QStringLiteral("fallback_") + QUuid::createUuid().toString(QUuid::Id128);
-    block["name"]  = name;
-    block["input"] = input;
-
-    return QJsonArray{ block };
 }
 
 QString ClaudeProtocol::assembleText(const QJsonArray& content) const

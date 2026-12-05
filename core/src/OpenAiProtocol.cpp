@@ -241,6 +241,8 @@ void OpenAiProtocol::resetStreamState()
     m_streamFinishReason.clear();
     m_streamError.clear();
     m_streamDone = false;
+    // Without tools there is no text tool call to hide.
+    m_streamHolding = !m_toolHandlers.isEmpty();
 }
 
 void OpenAiProtocol::onStreamChunk(const QByteArray& data)
@@ -298,7 +300,16 @@ void OpenAiProtocol::handleStreamLine(const QByteArray& line)
     const QString text = delta["content"].toString();
     if (!text.isEmpty()) {
         m_streamContent += text;
-        emit responseDelta(text);
+        // Held back while it may be a tool call written as text, which must
+        // not show up in the chat.
+        if (!m_streamHolding || !mayBeTextToolCall(m_streamContent, bareTextToolCallsOnly(m_baseUrl))) {
+            const QString held = m_streamHolding ? m_streamContent : text;
+            m_streamHolding = false;
+            const quint64 cancelCount = m_cancelCount;
+            emit responseDelta(held);
+            if (cancelCount != m_cancelCount)
+                return;
+        }
     }
 
     for (const QJsonValue& val : delta["tool_calls"].toArray()) {
@@ -341,8 +352,13 @@ void OpenAiProtocol::onStreamFinished()
     // A last line without a trailing newline.
     const QByteArray rest = m_streamBuffer.trimmed();
     m_streamBuffer.clear();
-    if (!rest.isEmpty())
+    if (!rest.isEmpty()) {
+        // A responseDelta handler may cancel the turn - and start another.
+        const quint64 cancelCount = m_cancelCount;
         handleStreamLine(rest);
+        if (cancelCount != m_cancelCount)
+            return;
+    }
 
     if (!m_streamError.isEmpty()) {
         failTurn(m_streamError);
@@ -351,6 +367,18 @@ void OpenAiProtocol::onStreamFinished()
     if (!m_streamDone && m_streamFinishReason.isEmpty()) {
         failTurn(QStringLiteral("The response stream ended before the answer was complete"));
         return;
+    }
+    // Held text that turns out to be no tool call is the answer after all;
+    // the same test as processResponse().
+    if (m_streamHolding && !m_streamContent.isEmpty()
+        && (!m_streamCalls.isEmpty() || m_streamFinishReason == QLatin1String("length")
+            || parseTextToolCalls(m_streamContent, m_toolHandlers.keys(),
+                                  bareTextToolCallsOnly(m_baseUrl)).isEmpty())) {
+        m_streamHolding = false;
+        const quint64 cancelCount = m_cancelCount;
+        emit responseDelta(m_streamContent);
+        if (cancelCount != m_cancelCount)
+            return;
     }
 
     QJsonArray toolCalls;
@@ -462,11 +490,26 @@ void OpenAiProtocol::processResponse(const QJsonObject& responseJson)
     const QJsonObject message = choice["message"].toObject();
     const QString     finish  = choice["finish_reason"].toString();
     QString           text    = message["content"].toString();
-    const QJsonArray  toolCalls = message["tool_calls"].toArray();
+    QJsonArray        toolCalls = message["tool_calls"].toArray();
 
     if (finish == QLatin1String("content_filter")) {
         failTurn(QStringLiteral("The answer was blocked by the provider's content filter"));
         return;
+    }
+
+    // Some local models write the call as text instead of tool_calls.
+    if (toolCalls.isEmpty() && finish != QLatin1String("length")) {
+        for (const TextToolCall& call : parseTextToolCalls(text, m_toolHandlers.keys(),
+                                                           bareTextToolCallsOnly(m_baseUrl))) {
+            toolCalls.append(QJsonObject{
+                {"id", QStringLiteral("call_fallback_") + QUuid::createUuid().toString(QUuid::Id128).left(24)},
+                {"type", "function"},
+                {"function", QJsonObject{{"name", call.name},
+                                         {"arguments", QString::fromUtf8(QJsonDocument(call.arguments)
+                                                                             .toJson(QJsonDocument::Compact))}}}});
+        }
+        if (!toolCalls.isEmpty())
+            text.clear();
     }
 
     // Decided by the calls themselves: some servers report "stop" with them.
@@ -705,6 +748,11 @@ void OpenAiProtocol::clearStats()
 QJsonArray OpenAiProtocol::conversationMessages() const
 {
     return m_history;
+}
+
+bool OpenAiProtocol::bareTextToolCallsOnly(const QString& baseUrl)
+{
+    return QUrl(baseUrl).host().compare(QLatin1String("api.openai.com"), Qt::CaseInsensitive) == 0;
 }
 
 void OpenAiProtocol::fetchModels()

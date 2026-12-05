@@ -75,13 +75,6 @@ private:
     void        executeToolCalls(const QJsonArray& toolCalls, const QString& text);
     void        finishToolRound(const QSharedPointer<ToolRound>& round);
     void        sendRequest();
-    // Some local models aren't trained on Ollama's native tool_calls response
-    // format and instead emit the call as plain-text JSON in the message
-    // content (e.g. {"name":"setWindowTitle","parameters":{"title":"..."}}).
-    // Recognizes that shape - only when "name" matches an actually registered
-    // tool, to avoid misinterpreting ordinary JSON-shaped prose - and returns
-    // it reshaped as a standard tool_calls array; empty if it doesn't match.
-    QJsonArray  extractFallbackToolCall(const QString& text) const;
     // Discards any history entries appended since the current turn started.
     // Called on every hard failure so a dangling, never-answered user/tool
     // entry doesn't linger in - and corrupt the shape of - the next request.
@@ -143,6 +136,7 @@ private:
     QJsonArray      m_streamToolCalls;
     QJsonObject     m_streamFinal;          // the "done": true line (token counts)
     QString         m_streamError;
+    bool            m_streamHolding = false;    // content not yet emitted, see mayBeTextToolCall()
 
     // Stats tracking
     QElapsedTimer m_turnTimer;

@@ -52,6 +52,10 @@ public:
     void clearStats() override;
     void fetchModels() override;
     QJsonArray conversationMessages() const override;
+    // api.openai.com returns structured tool calls: only a bare call object
+    // written as text runs there (see parseTextToolCalls()); other servers
+    // get the broad recognition local models need.
+    static bool bareTextToolCallsOnly(const QString& baseUrl);
 
 private slots:
     void onReplyReceived(const QByteArray& data);
@@ -105,6 +109,7 @@ private:
     QString                m_streamFinishReason;
     QString                m_streamError;
     bool                   m_streamDone = false;
+    bool                   m_streamHolding = false;   // content not yet emitted, see mayBeTextToolCall()
 
     QString                    m_baseUrl;
     QString                    m_apiKey;

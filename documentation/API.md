@@ -124,6 +124,8 @@ explicit Client(Provider provider,
 
 Handlers are called synchronously on the Qt event loop thread — this is guaranteed, so a handler may open a modal dialog or spin a local event loop. The return value is sent back to the LLM as the tool result; `{"status":"error", ...}` results are marked `is_error`. A handler that throws is caught by the protocol layer and converted to an error result (see [ToolUse.md](ToolUse.md)).
 
+Tool calls written as text: some local models (e.g. Qwen on Ollama) put the call into the answer text instead of a structured tool call. Ollama and OpenAI-compatible servers other than api.openai.com run such a text as the call when the whole answer is one call object `{"name": ..., "arguments": {...}}` (also `"parameters"` / `"input"`, or arguments as a JSON string), a JSON array of them, either inside one ```` ``` ```` or ```` ```json ```` fence, or one or more `<tool_call>...</tool_call>` blocks - and every named tool is registered. Claude and api.openai.com, which return structured calls, only run a whole answer that is exactly one bare call object, so a fenced example the user asked for stays text. Any prose around it, another fence language or an unknown name leaves the text as the answer. While streaming, Ollama and OpenAI-compatible providers hold back an answer that starts like such a call (`{`, `[`, a ```` ``` ```` or ```` ```json ```` fence whose content starts with `{` / `[`, `<tool_call>` followed by `{`; on api.openai.com only `{`) until it is clear what it is - a code answer in another language streams as usual, so the call's JSON never appears in the chat; `ProtocolBase::parseTextToolCalls()` is the parser (QL-35).
+
 ### Enabling / disabling tools
 
 | Method | Description |

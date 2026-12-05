@@ -243,6 +243,8 @@ void OllamaProtocol::sendRequest()
         m_streamToolCalls = QJsonArray();
         m_streamFinal = QJsonObject();
         m_streamError.clear();
+        // Without tools there is no text tool call to hide.
+        m_streamHolding = !m_toolHandlers.isEmpty();
         m_transport->postStream(chatUrl, bytes, {});
     } else {
         m_transport->post(chatUrl, bytes, {});
@@ -280,7 +282,16 @@ void OllamaProtocol::handleStreamLine(const QByteArray& line)
     const QString text = message["content"].toString();
     if (!text.isEmpty()) {
         m_streamContent += text;
-        emit responseDelta(text);
+        // Held back while it may be a tool call written as text, which must
+        // not show up in the chat.
+        if (!m_streamHolding || !mayBeTextToolCall(m_streamContent)) {
+            const QString delta = m_streamHolding ? m_streamContent : text;
+            m_streamHolding = false;
+            const quint64 cancelCount = m_cancelCount;
+            emit responseDelta(delta);
+            if (cancelCount != m_cancelCount)
+                return;
+        }
     }
     for (const QJsonValue& call : message["tool_calls"].toArray())
         m_streamToolCalls.append(call);
@@ -310,6 +321,16 @@ void OllamaProtocol::onStreamFinished()
     if (m_streamFinal.isEmpty()) {
         failTurn(QStringLiteral("The response stream ended before the answer was complete"));
         return;
+    }
+    // Held text that turns out to be no tool call is the answer after all.
+    if (m_streamHolding && !m_streamContent.isEmpty()
+        && (!m_streamToolCalls.isEmpty()
+            || parseTextToolCalls(m_streamContent, m_toolHandlers.keys()).isEmpty())) {
+        m_streamHolding = false;
+        const quint64 cancelCount = m_cancelCount;
+        emit responseDelta(m_streamContent);
+        if (cancelCount != m_cancelCount)
+            return;
     }
 
     QJsonObject message{{"role", "assistant"}, {"content", m_streamContent}};
@@ -483,8 +504,15 @@ void OllamaProtocol::processResponse(const QJsonObject& responseJson)
     QJsonArray  toolCalls  = message["tool_calls"].toArray();
     QString     text       = message["content"].toString();
 
-    if (toolCalls.isEmpty())
-        toolCalls = extractFallbackToolCall(text);
+    // Some local models write the call as text instead of tool_calls.
+    if (toolCalls.isEmpty()) {
+        for (const TextToolCall& call : parseTextToolCalls(text, m_toolHandlers.keys())) {
+            toolCalls.append(QJsonObject{{"function", QJsonObject{{"name", call.name},
+                                                                  {"arguments", call.arguments}}}});
+        }
+        if (!toolCalls.isEmpty())
+            text.clear();
+    }
 
     if (!toolCalls.isEmpty()) {
         QJsonObject assistantMsg;
@@ -623,31 +651,6 @@ void OllamaProtocol::finishToolRound(const QSharedPointer<ToolRound>& round)
     }
 
     sendRequest();
-}
-
-QJsonArray OllamaProtocol::extractFallbackToolCall(const QString& text) const
-{
-    QJsonDocument doc = QJsonDocument::fromJson(text.trimmed().toUtf8());
-    if (!doc.isObject())
-        return {};
-
-    QJsonObject obj = doc.object();
-    QString name = obj["name"].toString();
-    if (name.isEmpty() || !m_toolHandlers.contains(name))
-        return {};
-
-    QJsonObject args = obj.contains("parameters") ? obj["parameters"].toObject()
-                      : obj.contains("arguments")  ? obj["arguments"].toObject()
-                      : QJsonObject();
-
-    QJsonObject function;
-    function["name"]      = name;
-    function["arguments"] = args;
-
-    QJsonObject call;
-    call["function"] = function;
-
-    return QJsonArray{ call };
 }
 
 void OllamaProtocol::onTransportError(const QString& message)

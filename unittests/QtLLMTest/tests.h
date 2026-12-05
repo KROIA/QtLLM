@@ -37,6 +37,7 @@
 #include "tests/TST_ToolSearch.h"
 #include "tests/TST_SystemPromptUpdate.h"
 #include "tests/TST_ServerCompaction.h"
+#include "tests/TST_TextToolCalls.h"
 #if QTLLM_HAS_SCRIPTING
 #include "tests/TST_Scripting.h"
 #include "tests/TST_ScriptsWidget.h"

@@ -104,14 +104,6 @@ private:
     void        executeToolCalls(const QJsonArray& toolUseBlocks, const QJsonArray& content);
     void        finishToolRound(const QSharedPointer<ToolRound>& round);
     QString     assembleText(const QJsonArray& content) const;
-    // Some models routed through a non-Anthropic gateway/proxy don't reliably
-    // emit a real tool_use content block and instead end the turn with the
-    // call serialized as plain JSON text (e.g.
-    // {"name":"setWindowTitle","parameters":{"title":"..."}}). Recognizes
-    // that shape - only when "name" matches an actually registered tool - and
-    // returns it reshaped as a standard tool_use content block array; empty
-    // if it doesn't match.
-    QJsonArray  extractFallbackToolUse(const QString& text) const;
     // Discards any history entries appended since the current turn started
     // (the initial user message, plus any tool_use/tool_result round trips).
     // Called on every hard failure so a dangling, never-answered user/tool

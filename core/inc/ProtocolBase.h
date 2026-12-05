@@ -123,6 +123,25 @@ public:
     // <conversation-summary> tags and a note to continue from it.
     static QJsonObject summaryMessage(const QString& summary);
 
+    // A tool call a model wrote as text instead of a structured call (local
+    // models do: Qwen, Hermes). parseTextToolCalls() accepts the whole text
+    // being one call object or an array of them - bare, or inside one ``` or
+    // ```json fence - or only <tool_call>...</tool_call> blocks. Arguments
+    // come from "arguments", "parameters" or "input", as an object or a JSON
+    // string. Empty unless every call names one of `knownTools`; prose around
+    // the JSON means no call. `bareOnly` accepts only the whole text being
+    // one call object - for hosted APIs, which return structured calls, so
+    // that a fenced example the user asked for is not run.
+    struct TextToolCall
+    {
+        QString     name;
+        QJsonObject arguments;
+    };
+    static QList<TextToolCall> parseTextToolCalls(const QString& text, const QStringList& knownTools,
+                                                  bool bareOnly = false);
+    // false once streamed answer text `text` can no longer become such a call.
+    static bool mayBeTextToolCall(const QString& text, bool bareOnly = false);
+
 signals:
     // Emitted when fetchModels() completes. An empty list is either a failed
     // fetch (modelsFetchFailed() came just before) or a reachable server that
