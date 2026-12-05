@@ -15,6 +15,10 @@
         {
             "configurePreset": "x64-Release-Profile",
             "name": "x64-Release-Profile"
+        },
+        {
+            "configurePreset": "x64-Debug-Qt6",
+            "name": "x64-Debug-Qt6"
         }
     ],
     "cmakeMinimumRequired": {
@@ -77,6 +81,20 @@
             "displayName": "x64 Release (Profiling)",
             "inherits": "base",
             "name": "x64-Release-Profile"
+        },
+        {
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Debug",
+                "INSTALL_PREFIX": "${sourceDir}/installation-qt6",
+                "QT_COMPILER": "msvc2022_64",
+                "QT_INSTALL_BASE": "C:/Qt",
+                "QT_MAJOR_VERSION": "6",
+                "QT_VERSION": "6.11.1",
+                "RELATIVE_BUILD_FOLDER": "build/qt6"
+            },
+            "displayName": "x64 Debug (Qt 6.11.1)",
+            "inherits": "base",
+            "name": "x64-Debug-Qt6"
         }
     ],
     "version": 3

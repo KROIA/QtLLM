@@ -267,7 +267,7 @@ private:
         TEST_ASSERT_EQUAL(opens, 1);
         TEST_ASSERT(QFile::exists(path));
         QFile file(path);
-        file.open(QIODevice::ReadOnly);
+        TEST_ASSERT(file.open(QIODevice::ReadOnly));
         const QByteArray content = file.readAll();
 #ifdef Q_OS_WIN
         TEST_ASSERT_M(!content.contains("refresh-1"), "token store must be encrypted");

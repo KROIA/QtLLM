@@ -842,9 +842,11 @@ private:
         const QPoint from = bubble->bubbleRect().center() - bubble->pos();
         TEST_ASSERT(UnitTest::Gui::drag(bubble, from, from + QPoint(30, 40)));
         const QPoint offset = bubble->bubbleRect().topLeft() - rowRect().topLeft();
+        // Relative to the row's own top: row heights differ between styles and Qt versions.
+        const int rowTop = rowRect().top();
         tree->verticalScrollBar()->setValue(20);
         TEST_ASSERT(UnitTest::Gui::waitFor([&]() {
-            return bubble->bubbleRect().topLeft() - rowRect().topLeft() == offset && rowRect().top() < 100;
+            return bubble->bubbleRect().topLeft() - rowRect().topLeft() == offset && rowRect().top() == rowTop - 20;
         }, 3000));
         // Scrolled away and back.
         tree->verticalScrollBar()->setValue(tree->verticalScrollBar()->maximum());

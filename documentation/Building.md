@@ -4,7 +4,7 @@
 
 | Dependency | Version | Where to get it |
 |---|---|---|
-| Qt | 5.15.x (default) or 6.x | [qt.io/download](https://www.qt.io/download) — select MSVC 2019 64-bit for Qt 5, MSVC 2022 64-bit for Qt 6. Qt 6 is chosen with `-DQT_MAJOR_VERSION=6` at configure; verified with 6.11 |
+| Qt | 5.15.x (default) or 6.x | [qt.io/download](https://www.qt.io/download) — select MSVC 2019 64-bit for Qt 5, MSVC 2022 64-bit for Qt 6. Qt 6: the `x64-Debug-Qt6` preset (see [CMake Presets](#cmake-presets)); built and tested with 6.11.1 |
 | OpenSSL | 1.1.1 for Qt 5, 3.x for Qt 6 | Run-time DLLs only, for https. The Qt Maintenance Tool installs them (Developer and Designer Tools > OpenSSL Toolkit), or [slproweb.com](https://slproweb.com/products/Win32OpenSSL.html) |
 | CMake | 3.20+ | Bundled with Visual Studio 2022 |
 | MSVC | 2019 / 2022 | Visual Studio with "Desktop development with C++" workload |
@@ -74,6 +74,9 @@ Outputs land in `installation/bin/` and `installation/lib/`.
 |---|---|---|
 | `x64-Debug` | Debug, Ninja | `build/x64-Debug/` |
 | `x64-Release` | Release, Ninja | `build/x64-Release/` |
+| `x64-Debug-Qt6` | Debug, Ninja, Qt 6.11.1 (`C:/Qt/6.11.1/msvc2022_64`) | `build/x64-Debug-Qt6/`; programs and tests in `build/qt6/Debug/`, its own dependency cache in `build/qt6/dependencies/`, installs to `installation-qt6/` |
+
+The Qt 5 presets pick the newest installed `C:/Qt/5.*`. For another Qt 6 version, copy `x64-Debug-Qt6` and change `QT_VERSION` (and `QT_COMPILER`). `RELATIVE_BUILD_FOLDER` keeps the Qt 6 programs and dependencies apart from the Qt 5 ones in `build/Debug/`. Verified on 6.11.1: QtLLMTest, ExampleTest and IntegrationTest pass.
 
 ---
 
