@@ -53,7 +53,7 @@ private:
         const QByteArray auth   = R"({"loggedIn":true,"subscriptionType":"max"})";
         const QByteArray init   = R"({"type":"system","subtype":"init","session_id":"fake-session"})";
         const QByteArray delta  = R"({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hello from fake"}}})";
-        const QByteArray result = R"({"type":"result","subtype":"success","is_error":false,"result":"Hello from fake","session_id":"fake-session","usage":{"input_tokens":3,"output_tokens":4}})";
+        const QByteArray result = R"({"type":"result","subtype":"success","is_error":false,"result":"Hello from fake","session_id":"fake-session","usage":{"input_tokens":3,"output_tokens":4},"modelUsage":{"claude-haiku-4-5-20251001":{"inputTokens":1,"outputTokens":1},"claude-sonnet-4-5-20250929":{"inputTokens":2,"outputTokens":3}}})";
 #ifdef Q_OS_WIN
         // A batch file, like the claude.cmd shim an npm install puts on PATH.
         const QString path = dir.filePath(QStringLiteral("claude.cmd"));
@@ -162,8 +162,11 @@ private:
 
         QString text;
         QString error;
+        QtLLM::UsageStats stats;
         {
             QtLLM::Client client(QtLLM::Provider::ClaudeCode, QString());
+            QObject::connect(&client, &QtLLM::Client::statsUpdated,
+                             [&](const QtLLM::UsageStats& s) { stats = s; });
             QEventLoop loop;
             QObject::connect(&client, &QtLLM::Client::responseReady, [&](const QString& t) {
                 text = t;
@@ -180,6 +183,11 @@ private:
 
         TEST_ASSERT_M(error.isEmpty(), ("error: " + error).toStdString().c_str());
         TEST_COMPARE(text, QString("Hello from fake"));
+
+        // Cost is estimated at API prices for the busiest model in modelUsage
+        // (Sonnet 4.5: $3 in / $15 out per MTok), not reported as 0.
+        TEST_ASSERT(qAbs(stats.costUsd - 69e-6) < 1e-9);
+        TEST_ASSERT(qAbs(stats.sessionCostUsd - 69e-6) < 1e-9);
 
         // setMcpToolTimeout() reaches the CLI as MCP_TOOL_TIMEOUT.
         QFile timeoutFile(tmp.filePath(QStringLiteral("mcp_timeout.txt")));

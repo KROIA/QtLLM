@@ -105,7 +105,7 @@ private:
     void startNewTurn(const QString& userMessage);
     void drainQueue();
     void rollbackFailedTurn();
-    void finishTurn(const QString& text, const QJsonObject& usage);
+    void finishTurn(const QString& text, const QJsonObject& result);
     void failTurn(const QString& message);
     void onProcessFinished(int exitCode);
     void onProcessOutput();
@@ -150,6 +150,7 @@ private:
     int  m_sessionCacheReadInputTokens     = 0;
     int  m_sessionToolCalls    = 0;
     int  m_sessionTurnCount    = 0;
+    double m_sessionCostUsd    = 0.0;   // API-price estimate; the subscription itself is flat-rate
 };
 
 } // namespace QtLLM

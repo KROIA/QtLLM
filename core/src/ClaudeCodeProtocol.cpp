@@ -1,5 +1,6 @@
 #include "ClaudeCodeProtocol.h"
 #include "DataDirectory.h"
+#include "Pricing.h"
 #include "ToolResult.h"
 
 #include <QDebug>
@@ -205,6 +206,7 @@ void ClaudeCodeProtocol::clearStats()
     m_sessionInputTokens = m_sessionOutputTokens = 0;
     m_sessionCacheCreationInputTokens = m_sessionCacheReadInputTokens = 0;
     m_sessionToolCalls = m_sessionTurnCount = 0;
+    m_sessionCostUsd = 0.0;
 }
 
 void ClaudeCodeProtocol::fetchModels()
@@ -438,11 +440,12 @@ void ClaudeCodeProtocol::onProcessFinished(int exitCode)
     if (!sessionId.isEmpty())
         m_sessionId = sessionId;
     m_history.append(QJsonObject{{"role", "assistant"}, {"content", text}});
-    finishTurn(text, result["usage"].toObject());
+    finishTurn(text, result);
 }
 
-void ClaudeCodeProtocol::finishTurn(const QString& text, const QJsonObject& usage)
+void ClaudeCodeProtocol::finishTurn(const QString& text, const QJsonObject& result)
 {
+    const QJsonObject usage = result["usage"].toObject();
     UsageStats stats;
     stats.inputTokens              = usage["input_tokens"].toInt();
     stats.outputTokens             = usage["output_tokens"].toInt();
@@ -472,7 +475,26 @@ void ClaudeCodeProtocol::finishTurn(const QString& text, const QJsonObject& usag
     stats.sessionCacheReadInputTokens     = m_sessionCacheReadInputTokens;
     stats.sessionToolCalls                = m_sessionToolCalls;
     stats.sessionTurnCount                = m_sessionTurnCount;
-    stats.sessionCostUsd                  = 0.0;   // flat-rate subscription
+    // What the turn would cost at API prices; the subscription itself is flat-rate.
+    // m_model is usually an alias ("sonnet") the price table cannot resolve, so
+    // price the full id the CLI reports in modelUsage (the busiest model).
+    QString pricedModel = m_model;
+    double mostTokens = -1;
+    const QJsonObject modelUsage = result["modelUsage"].toObject();
+    for (auto it = modelUsage.constBegin(); it != modelUsage.constEnd(); ++it) {
+        const QJsonObject m = it.value().toObject();
+        const double tokens = m["inputTokens"].toDouble() + m["outputTokens"].toDouble()
+                            + m["cacheReadInputTokens"].toDouble() + m["cacheCreationInputTokens"].toDouble();
+        if (tokens > mostTokens) {
+            mostTokens  = tokens;
+            pricedModel = it.key();
+        }
+    }
+    stats.costUsd = PricingRegistry::instance().estimateCostUsd(
+        pricedModel, stats.inputTokens, stats.outputTokens,
+        stats.cacheReadInputTokens, stats.cacheCreationInputTokens);
+    m_sessionCostUsd += stats.costUsd;
+    stats.sessionCostUsd                  = m_sessionCostUsd;
 
     emit requestFinished();
     emit responseReady(text);
