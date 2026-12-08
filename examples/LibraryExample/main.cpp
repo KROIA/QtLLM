@@ -21,18 +21,12 @@ int main(int argc, char* argv[])
     QString apiKey  = QString::fromUtf8(qgetenv("ANTHROPIC_FOUNDRY_API_KEY"));
     QString baseUrl = QString::fromUtf8(qgetenv("ANTHROPIC_FOUNDRY_BASE_URL"));
 
-    if (apiKey.isEmpty() || baseUrl.isEmpty()) {
-        QMessageBox::critical(nullptr,
-            "Missing Configuration",
-            "Please set the following environment variables before launching:\n\n"
-            "  ANTHROPIC_FOUNDRY_API_KEY\n"
-            "  ANTHROPIC_FOUNDRY_BASE_URL");
-        return 1;
-    }
-
+    // Optional: without them Foundry is not offered at start, and the window
+    // starts on the provider last chosen in Settings (first start: the
+    // claude.ai subscription through the Claude Code CLI).
     // ANTHROPIC_FOUNDRY_BASE_URL is a base URL — append the messages endpoint path
-   // ChatWindow window(apiKey, baseUrl + "/v1/messages", "claude-haiku-5-5");
-    ChatWindow window(apiKey, baseUrl + "/v1/messages", "claude-sonnet-5-5");
+    const QString endpoint = (apiKey.isEmpty() || baseUrl.isEmpty()) ? QString() : baseUrl + "/v1/messages";
+    ChatWindow window(apiKey, endpoint, "claude-sonnet-5-5");
 #elif USED_DEMO == DEMO_OLLAMA
     ChatWindow window(QtLLM::Provider::Ollama, "", "http://localhost:11434/api/chat", "gpt-oss:20b");
 #endif

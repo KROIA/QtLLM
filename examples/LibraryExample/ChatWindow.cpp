@@ -31,6 +31,8 @@
 static const char* kShowToolCallsKey = "debug/showToolCalls";
 static const char* kModelKey = "llm/model";
 static const char* kToolsKey = "llm/userToolSettings";
+// SettingsDialog::Provider as int. Keys are not saved: they stay in RAM.
+static const char* kProviderKey = "llm/provider";
 
 static const char* kDefaultSystemPrompt =
     "You are a old grumpy assistant embedded in a Qt desktop application."
@@ -67,6 +69,22 @@ ChatWindow::ChatWindow(const QString& apiKey,
     setWindowTitle("QtLLM Chat");
     resize(1180, 700);
 
+    // The provider last chosen in Settings; first start: the claude.ai subscription.
+    // Foundry only when main() found its endpoint in the environment.
+    using P = QtLLM::SettingsDialog::Provider;
+    m_settingsProvider = static_cast<P>(QSettings().value(kProviderKey, int(P::ClaudeSubscription)).toInt());
+    if (m_settingsProvider == P::Foundry && m_savedFoundryUrl.isEmpty())
+        m_settingsProvider = P::ClaudeSubscription;
+    applyProviderCredentials();
+    const QtLLM::Provider target =
+        m_settingsProvider == P::Ollama             ? QtLLM::Provider::Ollama
+        : m_settingsProvider == P::ClaudeSubscription ? QtLLM::Provider::ClaudeCode
+        : m_settingsProvider == P::OpenAICompatible   ? QtLLM::Provider::OpenAI
+                                                      : QtLLM::Provider::Claude;
+    if (target != m_client.provider())
+        m_client.setProvider(target, m_endpointUrl, m_apiKey);
+    m_isOllama = target == QtLLM::Provider::Ollama;
+
     buildUi();
     registerTools();
     connectSignals();
@@ -76,6 +94,8 @@ ChatWindow::ChatWindow(const QString& apiKey,
     m_client.setModel(m_currentModel);
     m_systemPrompt = kDefaultSystemPrompt;
     m_client.setSystemPrompt(m_systemPrompt);
+    if (m_isOllama)
+        initOllamaIfNeeded();
 
     // Refresh model prices from the LiteLLM community JSON (disk-cached,
     // network only when the cache is older than a week).
@@ -1109,20 +1129,8 @@ void ChatWindow::openSettings()
         m_savedOpenAiUrl         = dlg->openAiUrl();
         m_savedOpenAiKey         = dlg->openAiApiKey();
         m_settingsProvider       = dlg->provider();
-
-        // Kept for the agent demo, which spawns with the chat's credentials.
-        switch (m_settingsProvider) {
-        case QtLLM::SettingsDialog::Provider::Ollama:
-            m_endpointUrl = m_savedOllamaUrl;         m_apiKey.clear();                 break;
-        case QtLLM::SettingsDialog::Provider::Foundry:
-            m_endpointUrl = m_savedFoundryUrl;        m_apiKey = m_savedFoundryApiKey;  break;
-        case QtLLM::SettingsDialog::Provider::Claude:
-            m_endpointUrl = m_savedClaudeEndpointUrl; m_apiKey = m_savedClaudeApiKey;   break;
-        case QtLLM::SettingsDialog::Provider::ClaudeSubscription:
-            m_endpointUrl.clear();                    m_apiKey.clear();                 break;
-        case QtLLM::SettingsDialog::Provider::OpenAICompatible:
-            m_endpointUrl = m_savedOpenAiUrl;         m_apiKey = m_savedOpenAiKey;      break;
-        }
+        QSettings().setValue(kProviderKey, int(m_settingsProvider));
+        applyProviderCredentials();
 
         // One call covers provider switch, credentials, model and system
         // prompt. A provider switch starts a new conversation.
@@ -1133,6 +1141,24 @@ void ChatWindow::openSettings()
             m_chatDock->clearMessages();
     });
     dlg->show();
+}
+
+// The chat's url and key for m_settingsProvider; kept for the agent demo,
+// which spawns with the chat's credentials.
+void ChatWindow::applyProviderCredentials()
+{
+    switch (m_settingsProvider) {
+    case QtLLM::SettingsDialog::Provider::Ollama:
+        m_endpointUrl = m_savedOllamaUrl;         m_apiKey.clear();                 break;
+    case QtLLM::SettingsDialog::Provider::Foundry:
+        m_endpointUrl = m_savedFoundryUrl;        m_apiKey = m_savedFoundryApiKey;  break;
+    case QtLLM::SettingsDialog::Provider::Claude:
+        m_endpointUrl = m_savedClaudeEndpointUrl; m_apiKey = m_savedClaudeApiKey;   break;
+    case QtLLM::SettingsDialog::Provider::ClaudeSubscription:
+        m_endpointUrl.clear();                    m_apiKey.clear();                 break;
+    case QtLLM::SettingsDialog::Provider::OpenAICompatible:
+        m_endpointUrl = m_savedOpenAiUrl;         m_apiKey = m_savedOpenAiKey;      break;
+    }
 }
 
 void ChatWindow::initOllamaIfNeeded()

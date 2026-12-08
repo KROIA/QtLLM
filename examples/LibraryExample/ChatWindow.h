@@ -62,6 +62,7 @@ private:
     void openScripts();
     void connectSignals();
     void initOllamaIfNeeded();
+    void applyProviderCredentials();
 
     // Background-agent demo. The agent is spawned on first use and lives until
     // the Kill button (or this window) destroys it, so it shows up in
