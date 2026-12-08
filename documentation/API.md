@@ -101,6 +101,7 @@ explicit Client(Provider provider,
 | `setApiKey(QString)` / `setEndpointUrl(QString)` | Change credentials without touching the conversation |
 | `setAccessTokenProvider(AccessTokenProvider)` | Send the user's bearer token (`Authorization: Bearer ...`) instead of the API key, for a gateway behind an OAuth2 proxy. Asked before every request; an empty token fails the request with "Not signed in". Claude and OpenAI providers; survives `setProvider()`. See [OAuth2Session](#qtllmoauth2session) |
 | `setSystemPrompt(QString)` | Sent as the system prompt; omitted when empty. May be changed mid-conversation — history is kept and `system` stays as the conversation opened (prompt cache and thinking blocks stay valid): the next user message carries the full new prompt in a `<system-prompt-update>` block saying it replaces the earlier one. Raw history (`conversationMessages()`, `exportConversation()`) keeps that block, `conversationHistory()` hides it. An empty conversation (first turn, `clearConversation()`, provider switch) sends the prompt as `system` again. Claude Code: rewritten for every run |
+| `systemPrompt()` | The prompt last set with `setSystemPrompt()`; empty for a new `Client` (nothing sets it for you — a client built anew needs `setSystemPrompt()` or `SettingsDialog::applyTo()` again). Survives `clearConversation()` |
 
 ### Tool registration
 

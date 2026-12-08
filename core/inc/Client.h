@@ -180,6 +180,10 @@ public:
     // `system` stays as sent and the next user message carries the new prompt
     // in a <system-prompt-update> block (keeps the prompt cache valid).
     void setSystemPrompt(const QString& systemPrompt);
+    // The prompt last set with setSystemPrompt() (what the next new
+    // conversation opens with); empty for a new Client. Survives
+    // clearConversation().
+    QString systemPrompt() const { return m_systemPrompt; }
 
     // Change the API key / endpoint after construction (e.g. applying a
     // Settings dialog edit) - no-ops on the field the current provider

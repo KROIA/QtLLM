@@ -32,6 +32,8 @@ public:
         ADD_TEST(TST_SystemPromptUpdate::testCancelKeepsPendingUpdate);
         ADD_TEST(TST_SystemPromptUpdate::testCompactionResendsUpdate);
         ADD_TEST(TST_SystemPromptUpdate::testClearConversationFoldsBack);
+        ADD_TEST(TST_SystemPromptUpdate::testNewClientAndGetter);
+        ADD_TEST(TST_SystemPromptUpdate::testClearFoldsBackOllamaOpenAi);
         ADD_TEST(TST_SystemPromptUpdate::testHistoryViewHidesUpdate);
         ADD_TEST(TST_SystemPromptUpdate::testOllamaUpdatePrefixesContent);
         ADD_TEST(TST_SystemPromptUpdate::testOpenAiUpdatePrefixesContent);
@@ -293,6 +295,65 @@ private:
 
         TEST_COMPARE(systemText(api.messageBodies[1]), QString("PROMPT-B"));
         TEST_COMPARE(countUpdates(api.messageBodies[1]), 0);
+    }
+
+    // GH #24: a new Client sends no system prompt until one is set; the
+    // first request after setSystemPrompt() carries it in full; the getter
+    // returns it, also after clearConversation().
+    TEST_FUNCTION(testNewClientAndGetter)
+    {
+        TEST_START;
+
+        FakeApi api;
+        api.replies.enqueue(FakeApi::textReply("one"));
+        api.replies.enqueue(FakeApi::textReply("two"));
+
+        QtLLM::Client fresh("key", api.url());
+        TEST_ASSERT(fresh.systemPrompt().isEmpty());
+        TEST_COMPARE(runTurn(fresh, "q1"), QString("one"));
+        TEST_ASSERT(!json(api.messageBodies[0]).contains("system"));
+
+        QtLLM::Client client("key", api.url());
+        client.setSystemPrompt("PROMPT-A");
+        TEST_COMPARE(client.systemPrompt(), QString("PROMPT-A"));
+        TEST_COMPARE(runTurn(client, "q2"), QString("two"));
+        TEST_COMPARE(systemText(api.messageBodies[1]), QString("PROMPT-A"));
+        TEST_COMPARE(countUpdates(api.messageBodies[1]), 0);
+        client.clearConversation();
+        TEST_COMPARE(client.systemPrompt(), QString("PROMPT-A"));
+    }
+
+    // GH #24, other providers: after clearHistory() the changed prompt opens
+    // the next conversation as the system message, not as an update.
+    TEST_FUNCTION(testClearFoldsBackOllamaOpenAi)
+    {
+        TEST_START;
+
+        FakeOllama ollama;
+        ollama.replies << FakeOllama::chat("one") << FakeOllama::chat("two");
+        QtLLM::OllamaProtocol op(QUrl(ollama.url()));
+        op.setStreamingEnabled(false);
+        op.setSystemPrompt("PROMPT-A");
+        TEST_COMPARE(ask(op, "q1"), QString("one"));
+        op.setSystemPrompt("PROMPT-B");
+        op.clearHistory();
+        TEST_COMPARE(ask(op, "q2"), QString("two"));
+        const QJsonArray ollamaMessages = ollama.body(1)["messages"].toArray();
+        TEST_COMPARE(ollamaMessages[0].toObject()["content"].toString(), QString("PROMPT-B"));
+        TEST_COMPARE(countUpdates(compact(ollamaMessages)), 0);
+
+        FakeOpenAi openAi;
+        openAi.enqueue(FakeOpenAi::completion("one"));
+        openAi.enqueue(FakeOpenAi::completion("two"));
+        QtLLM::OpenAiProtocol oa(openAi.baseUrl(), "");
+        oa.setSystemPrompt("PROMPT-A");
+        TEST_COMPARE(ask(oa, "q1"), QString("one"));
+        oa.setSystemPrompt("PROMPT-B");
+        oa.clearHistory();
+        TEST_COMPARE(ask(oa, "q2"), QString("two"));
+        const QJsonArray openAiMessages = openAi.body(1)["messages"].toArray();
+        TEST_COMPARE(openAiMessages[0].toObject()["content"].toString(), QString("PROMPT-B"));
+        TEST_COMPARE(countUpdates(compact(openAiMessages)), 0);
     }
 
     TEST_FUNCTION(testHistoryViewHidesUpdate)
