@@ -8,6 +8,7 @@
 #include <QPushButton>
 #include <QImage>
 #include <QPalette>
+#include <QJsonArray>
 
 // Prompt injection: application code placing a prompt into the conversation
 // so it reads exactly as if the user had typed it.
@@ -23,9 +24,45 @@ public:
         ADD_TEST(TST_ChatDockWidget::testSubmitPromptRefusedWhileLoading);
         ADD_TEST(TST_ChatDockWidget::testSetInputTextDoesNotSend);
         ADD_TEST(TST_ChatDockWidget::testCompactIconFollowsPalette);
+        ADD_TEST(TST_ChatDockWidget::testClearGuard);
     }
 
 private:
+
+    // GH #20: a guard returning false keeps the conversation.
+    TEST_FUNCTION(testClearGuard)
+    {
+        TEST_START;
+
+        QtLLM::Client client("key", "http://127.0.0.1:1/v1/messages");
+        QJsonObject saved = client.exportConversation();
+        saved["messages"] = QJsonArray{QJsonObject{{"role", "user"}, {"content", "hi"}},
+                                       QJsonObject{{"role", "assistant"}, {"content", "hello"}}};
+        TEST_ASSERT(client.importConversation(saved));
+        const int before = client.conversationHistory().size();
+        TEST_ASSERT(before > 0);
+
+        QtLLM::ChatDockWidget dock;
+        dock.setClient(&client);
+        int cleared = 0;
+        QObject::connect(&dock, &QtLLM::ChatDockWidget::clearContextRequested, [&cleared]() { ++cleared; });
+
+        bool asked = false;
+        dock.setClearGuard([&asked]() { asked = true; return false; });
+        TEST_ASSERT_FALSE(dock.requestClear());
+        TEST_ASSERT_TRUE(asked);
+        TEST_ASSERT_EQUAL(cleared, 0);
+        TEST_ASSERT_EQUAL(client.conversationHistory().size(), before);
+
+        dock.setClearGuard([]() { return true; });
+        TEST_ASSERT_TRUE(dock.requestClear());
+        TEST_ASSERT_EQUAL(cleared, 1);
+        TEST_ASSERT_EQUAL(client.conversationHistory().size(), 0);
+
+        dock.setClearGuard(nullptr);
+        TEST_ASSERT_TRUE(dock.requestClear());
+        TEST_ASSERT_EQUAL(cleared, 2);
+    }
 
     TEST_FUNCTION(testSubmitPromptEmitsMessageSent)
     {

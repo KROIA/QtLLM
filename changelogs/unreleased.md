@@ -5,6 +5,7 @@
 | Tag | Change |
 |---:|---|
 | ![feature] | `Client::systemPrompt()` returns the prompt last set; tests cover the system prompt on a new client and after `clearConversation()` for Claude, Ollama and OpenAI (#24) |
+| ![feature] | `ChatDockWidget::setClearGuard()` can keep the conversation when the clear button is clicked; `requestClear()` clears from code the same way (#20) |
 
 ## Fixed
 

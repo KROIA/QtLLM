@@ -722,7 +722,9 @@ Ready-made chat panel (`QDockWidget`): message bubbles with Markdown rendering, 
 | `saveConversationRequested()` | Save clicked and **no** client bound (fallback for custom handling) |
 | `interviewFinished(QJsonObject result)` | An interview card was submitted or skipped |
 | `compactRequested()` | Compact clicked and **no** client bound (with a client, `Client::compactConversation()` is called directly) |
-| `clearContextRequested()` | Clear clicked and **no** client bound (with a client, `Client::clearConversation()` is called directly) |
+| `clearContextRequested()` | The conversation was cleared (clear button or `requestClear()`); with a client bound, `Client::clearConversation()` has already run |
+
+Clearing: `setClearGuard(std::function<bool()>)` is asked before the clear button (or the slot `requestClear()`, the same path from code) clears; returning false keeps the conversation, adds no "Context cleared" marker and emits nothing. `requestClear()` returns false then.
 
 Optional features, off by default: `setImageInputEnabled(bool)` (paste, drop or attach pictures; `attachImages()` from code; signal `imagesSubmitted()` when no client is bound), `setRegenerateEnabled(bool)` (regenerate / edit the last message; an edit is given up by clicking the button again or pressing Esc in the input field, and replaces the exchange only when the changed message is sent), `setLoadButtonVisible(bool)` and `loadConversation(QJsonObject)` (continue a saved conversation).
 

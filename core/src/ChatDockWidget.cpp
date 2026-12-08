@@ -1199,10 +1199,18 @@ namespace QtLLM
 
     void ChatDockWidget::onClearClicked()
     {
+        requestClear();
+    }
+
+    bool ChatDockWidget::requestClear()
+    {
+        if (m_clearGuard && !m_clearGuard())
+            return false;
         if (m_client)
             m_client->clearConversation();
         addContextClearedMarker();
         emit clearContextRequested();
+        return true;
     }
 
     void ChatDockWidget::onCompactClicked()

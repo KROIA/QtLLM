@@ -14,6 +14,7 @@
 #include <QList>
 #include <QPointer>
 #include "UsageStats.h"
+#include <functional>
 
 class QMimeData;
 
@@ -137,6 +138,11 @@ namespace QtLLM
         // provider.
         bool loadConversation(const QJsonObject& exported);
 
+        // Asked before the clear button (or requestClear()) clears the
+        // conversation; false keeps it - no clear, no "Context cleared"
+        // marker, no clearContextRequested(). Empty = always clear.
+        void setClearGuard(std::function<bool()> guard) { m_clearGuard = std::move(guard); }
+
         void setSendButtonText(const QString& text);
         void setCancelButtonText(const QString& text);
         void setSettingsButtonTooltip(const QString& text);
@@ -144,6 +150,12 @@ namespace QtLLM
         void setLoadingText(const QString& text);
         void setCancelledText(const QString& text);
         void setBusyWarningText(const QString& text);
+
+    public slots:
+        // What the clear button does: the guard, then Client::clearConversation()
+        // (with a client bound), the marker and clearContextRequested().
+        // False when the guard kept the conversation.
+        bool requestClear();
 
     signals:
         void messageSent(const QString& message);
@@ -179,6 +191,7 @@ namespace QtLLM
         void changeEvent(QEvent* event) override;
 
     private:
+        std::function<bool()> m_clearGuard;
         void setupUI();
         void scrollToBottom();
         void updateBubbleWidths();
