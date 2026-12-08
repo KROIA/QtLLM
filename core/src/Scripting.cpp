@@ -600,8 +600,17 @@ void Scripting::syncTools()
                 engine->m_live.insert(id, LiveRun());
                 if (background)
                     done.finish(toolOk({{"run_id", double(id)}, {"state", "running"}}));
-                else
+                else {
                     engine->m_waited.insert(id, [done](const QString& text) { done.progress(text); });
+                    // Dropped (timeout, abandoned by the CLI): nobody waits
+                    // for the result any more, so the script must not go on
+                    // changing the application. Runs at once if already dropped.
+                    const QPointer<Scripting> weak(engine);
+                    done.onCancelled([weak, id]() {
+                        if (weak)
+                            weak->stop(id);
+                    });
+                }
             };
             self->m_pending = pending;
             self->requestRun(request,

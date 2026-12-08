@@ -54,6 +54,7 @@ public:
         ADD_TEST(TST_Scripting::testCallingRunInNestedEventLoop);
         ADD_TEST(TST_Scripting::testToolResultFilter);
         ADD_TEST(TST_Scripting::testCompletionIsCancelled);
+        ADD_TEST(TST_Scripting::testDroppedCallStopsRun);
         ADD_TEST(TST_Scripting::testLogUnderReservedName);
         ADD_TEST(TST_Scripting::testBackgroundToolCancelledOnShutdown);
         ADD_TEST(TST_Scripting::testAbandonAndShutdownTimeout);
@@ -1015,6 +1016,38 @@ private:
         TEST_COMPARE(result["phase"].toString(), QString("cancelled"));
         TEST_ASSERT(held.isCancelled());
         TEST_ASSERT(QtLLM::ScriptCompletion().isCancelled());
+    }
+
+    // GH #19: a run_script call dropped while its script runs stops the run.
+    // Dropped here by destroying the client that made the call (it shares
+    // the scripting tools), which drops its pending calls like a timeout.
+    TEST_FUNCTION(testDroppedCallStopsRun)
+    {
+        TEST_START;
+
+        FakeApi api;
+        QtLLM::Client client("key", api.url());
+        QtLLM::Scripting scripting(&client);
+        scripting.setApproval(QtLLM::Scripting::Approval::Never);
+        QtLLM::ScriptCompletion held;
+        bool called = false;
+        scripting.registerAsyncMethod(QtLLM::ScriptMethod("job.wait").setReadOnly(true),
+                                      [&](const QJsonObject&, QtLLM::ScriptCompletion done) {
+            held = done;
+            called = true;
+        });
+
+        auto* caller = new QtLLM::Client("key", api.url());
+        client.shareToolsWith(caller);
+        QJsonObject result;
+        caller->callTool("run_script", QJsonObject{{"code", "job.wait(); return 1;"}},
+                         [&](const QJsonObject& r) { result = r; });
+        TEST_ASSERT(spin([&]() { return called; }));
+        TEST_COMPARE(scripting.activeRuns().size(), 1);
+
+        delete caller;
+        TEST_ASSERT(spin([&]() { return scripting.activeRuns().isEmpty(); }));
+        TEST_ASSERT(held.isCancelled());
     }
 
     // QL-14: a variable named log hides the built-in; __log still reaches it,
