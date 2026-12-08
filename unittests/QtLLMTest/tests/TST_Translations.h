@@ -26,9 +26,27 @@ public:
         ADD_TEST(TST_Translations::testSettingsButtonsOrderAndLanguage);
         ADD_TEST(TST_Translations::testSettingsTextsAreTranslated);
         ADD_TEST(TST_Translations::testChatDockTextsAreTranslated);
+        ADD_TEST(TST_Translations::testStartupLocale);
     }
 
 private:
+    // GH #23: the start-up locale is the system's language as a plain
+    // locale, or the application's default when it set one.
+    TEST_FUNCTION(testStartupLocale)
+    {
+        TEST_START;
+        const QLocale system = QLocale::system();
+        const QLocale plain = QtLLM::startupLocale();
+        TEST_COMPARE(plain.language(), system.language());
+        TEST_COMPARE(plain.script(), system.script());
+        TEST_COMPARE(plain.name(), system.name());
+
+        const QLocale before;
+        QLocale::setDefault(QLocale(QLocale::French, QLocale::France));
+        TEST_COMPARE(QtLLM::startupLocale().language(), QLocale::French);
+        QLocale::setDefault(before);
+    }
+
     // The visible texts of the settings window's buttons, left to right.
     static QStringList buttonTexts(QtLLM::SettingsDialog& dlg)
     {

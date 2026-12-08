@@ -816,10 +816,11 @@ Any other id can be stored too; it has no environment variable.
 
 ## Translations
 
-The library's own texts (settings window, chat dock, Agents tab, interview cards, speech bubbles, permission prompts) come translated. German is built in. The translations are compiled into the library, and when the `QCoreApplication` is constructed the library installs the one for `QLocale()` by itself: an application has nothing to load or deploy. With the system in German, the settings window shows **Anwenden**, **Anwenden und schließen**, **Abbrechen**. Its buttons are always in that order: Apply, Apply and close, Cancel.
+The library's own texts (settings window, chat dock, Agents tab, interview cards, speech bubbles, permission prompts) come translated. German is built in. The translations are compiled into the library, and when the `QCoreApplication` is constructed the library installs the one for `startupLocale()` by itself (the system language; `QLocale()` when the application set a default locale before): an application has nothing to load or deploy. Set the environment variable `QTLLM_NO_AUTO_TRANSLATIONS` to skip that at start-up (a console tool that shows no QtLLM window): the first settings window or chat dock loads the translation then. With the system in German, the settings window shows **Anwenden**, **Anwenden und schließen**, **Abbrechen**. Its buttons are always in that order: Apply, Apply and close, Cancel.
 
 | Function | Description |
 |---|---|
+| `QtLLM::startupLocale()` | The locale the automatic load uses: the system's language, script and territory as a plain locale, so no system query for the UI-language list is made (on Windows that query loads the WinRT globalization DLLs), or `QLocale()` when the application set a default |
 | `QtLLM::loadTranslations(QLocale = QLocale())` | Switch the library's language later, e.g. after the application changed its own at runtime. Replaces the translator the library installed. A locale with no translation (English among them) leaves the texts in English. Returns whether one was found. Call from the GUI thread. Widgets already built keep their texts |
 
 Choosing the language with `QLocale::setDefault()` before the `QApplication` is constructed works too. Qt's standard buttons, such as the Yes / No of a message box, come from Qt's own translation, which the application loads (`qtbase_de.qm`).

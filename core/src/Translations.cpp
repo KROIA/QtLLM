@@ -49,10 +49,25 @@ bool loadTranslations(const QLocale& locale)
     return true;
 }
 
+QLocale startupLocale()
+{
+    const QLocale locale;
+    const QLocale system = QLocale::system();
+    if (locale != system)
+        return locale;   // the application chose a language with QLocale::setDefault()
+    // A plain locale: QTranslator::load() then takes its UI languages from
+    // the locale itself instead of asking the system (WinRT on Windows).
+#if QT_VERSION >= QT_VERSION_CHECK(6, 2, 0)
+    return QLocale(system.language(), system.script(), system.territory());
+#else
+    return QLocale(system.language(), system.script(), system.country());
+#endif
+}
+
 void ensureTranslations()
 {
     if (!s_attempted)
-        loadTranslations(QLocale());
+        loadTranslations(startupLocale());
 }
 
 } // namespace QtLLM
@@ -60,8 +75,11 @@ void ensureTranslations()
 // Runs when the QCoreApplication is constructed (right away if it already
 // exists), so the library's texts are translated before any of its widgets
 // is built.
+// QTLLM_NO_AUTO_TRANSLATIONS set: nothing at start-up; the first settings
+// window or chat dock loads the translation instead.
 static void qtllmLoadTranslationsAtStartup()
 {
-    QtLLM::ensureTranslations();
+    if (!qEnvironmentVariableIsSet("QTLLM_NO_AUTO_TRANSLATIONS"))
+        QtLLM::ensureTranslations();
 }
 Q_COREAPP_STARTUP_FUNCTION(qtllmLoadTranslationsAtStartup)
