@@ -16,6 +16,10 @@
 #include <QTimer>
 #include <QUuid>
 
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
+
 namespace QtLLM {
 
 namespace {
@@ -40,6 +44,19 @@ QProcessEnvironment subscriptionEnvironment()
                              "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"})
         env.remove(QString::fromLatin1(name));
     return env;
+}
+
+// No console window for the CLI on Windows, whatever console the parent has.
+// Qt adds CREATE_NO_WINDOW itself only when the parent has no console at all.
+QProcess* newHiddenProcess(QObject* parent = nullptr)
+{
+    auto* process = new QProcess(parent);
+#ifdef Q_OS_WIN
+    process->setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* args) {
+        args->flags |= CREATE_NO_WINDOW;
+    });
+#endif
+    return process;
 }
 
 bool writeFile(const QString& path, const QByteArray& data)
@@ -150,7 +167,7 @@ void ClaudeCodeProtocol::queryAuthStatus(QObject* context,
     // destroyed from within the context's destructor, where ~QProcess waits
     // for the process and emits finished() - delivering the callback to a
     // half-destroyed context (a dialog whose widgets are already gone).
-    auto* process = new QProcess;
+    auto* process = newHiddenProcess();
     process->setProcessEnvironment(subscriptionEnvironment());
     QObject::connect(context, &QObject::destroyed, process, [process]() {
         process->disconnect();
@@ -350,7 +367,7 @@ void ClaudeCodeProtocol::startNewTurn(const QString& userMessage)
              << QStringLiteral("--allowedTools") << QStringLiteral("mcp__") + kMcpServerName;
     }
 
-    m_process = new QProcess(this);
+    m_process = newHiddenProcess(this);
     m_process->setWorkingDirectory(dir);
     QProcessEnvironment env = subscriptionEnvironment();
     if (s_mcpToolTimeout > 0)
