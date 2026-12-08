@@ -88,6 +88,7 @@ Detailed documentation is in the [`documentation/`](documentation/) folder:
 
 | Version | Highlights |
 |---|---|
+| [1.5.0](changelogs/1.5.0.md) | Clear guard, read-only scripting, abandoned tool calls, system prompt getter, start-up translations, no console window |
 | [1.4.2](changelogs/1.4.2.md) | Claude Code token cost estimate |
 | [1.4.1](changelogs/1.4.1.md) | Claude Code MCP tool timeout (`setMcpToolTimeout`) |
 | [1.4.0](changelogs/1.4.0.md) | Claude Code tool-call crash fix, Qwen3-Coder XML tool calls, Compact icon follows the palette |
