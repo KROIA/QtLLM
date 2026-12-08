@@ -145,6 +145,7 @@ Tool calls written as text: some local models (e.g. Qwen on Ollama) put the call
 | `setValidateToolInput(bool)` / `validateToolInput()` | Opt-in schema validation before the handler runs (required fields, types, enum values case-insensitively). Default **off** |
 | `setMaxToolCallsPerTurn(int)` / `maxToolCallsPerTurn()` | Cap on executed tool calls per user turn; `0` = unlimited (default). Over the cap, handlers are skipped and `toolCallLimitReached(int)` is emitted once per turn |
 | `setToolConsentHandler(ToolConsentHandler)` | Accept/decline gate called synchronously on the GUI thread before every handler. Return `false` → handler skipped, model receives `"user declined"`. `nullptr` resets (default: everything allowed) |
+| `currentToolCallId()` | Inside the consent handler or a synchronous tool handler: the id of the Claude Code call it serves, as `toolCallAbandoned()` names it — read it before running an event loop. 0 outside a handler and for every other provider |
 | `setToolResultFilter(ToolResultFilter)` | Sees every tool result on its way back and returns what is passed on instead — to redact secrets, personal data, paths. GUI thread, before the size cap and `toolCompleted()`. Covers the result of every registered tool (`run_script` and `script_status` of `Scripting`, a tool run through `call_tool`, `find_tools`, timeouts, the library's own errors such as "tool is disabled" or input that does not fit) and what `callTool()` hands its caller, so a script calling a tool gets the filtered result too. Not filtered: the protocol's answer to a tool name that is not registered at all, which holds only the list of tool names. `nullptr` (default) = none |
 
 ```cpp
@@ -200,6 +201,7 @@ using ContextWindowResolver = std::function<int(const QString& provider, const Q
 | `responseReady(QString text)` | Final LLM reply after all tool calls in the turn are resolved |
 | `toolInvoked(QString name, QJsonObject input)` | Just before a registered handler is called |
 | `toolCompleted(QString name, QJsonObject result)` | After a handler returns |
+| `toolCallAbandoned(quint64 callId)` | Claude Code: the CLI closed a tool call's connection (e.g. its `MCP_TOOL_TIMEOUT`), the model was told it failed. A consent box for that call (`currentToolCallId()`) can close; a call whose consent handler returns `true` after this is not run, it answers "caller closed the connection" |
 | `errorOccurred(QString message)` | Network, HTTP, or parse error — `requestFinished` also fires. Kept for compatibility; prefer `responseFailed` |
 | `responseFailed(QString message)` | A chat turn failed (counterpart of `responseReady`); also when `sendPrompt()` refuses to send (cost limit, model not allowed, no picture support). Not emitted for model-list failures |
 | `busyChanged(bool busy)` | `isBusy()` changed; emitted before the turn's `responseReady` / `errorOccurred` |

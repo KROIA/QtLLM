@@ -15,6 +15,7 @@
 #include <QImage>
 #include <QMap>
 #include <QSharedPointer>
+#include <QSet>
 #include <functional>
 
 class QThreadPool;
@@ -396,6 +397,12 @@ public:
     // Consent gate before every tool execution (accept/decline pattern).
     // No handler set = everything allowed (default). Pass nullptr to reset.
     void setToolConsentHandler(ToolConsentHandler handler);
+    // While the consent handler or a synchronous tool handler runs: the id of
+    // the Claude Code call it serves (as toolCallAbandoned() names it), so a
+    // handler that opens a dialog can close it when that call is abandoned.
+    // Read it before running an event loop. 0 outside a handler and for
+    // every other provider.
+    quint64 currentToolCallId() const { return m_handlerCallId; }
 
     // Runs on every tool result on its way back, on the GUI thread, before
     // the size cap (setMaxToolResultChars) and before toolCompleted(): the
@@ -530,6 +537,11 @@ signals:
     void toolInvoked(const QString& toolName, const QJsonObject& input);
     // Emitted after the handler returns with its result.
     void toolCompleted(const QString& toolName, const QJsonObject& result);
+    // The Claude Code CLI closed the connection of a tool call, e.g. after
+    // its MCP_TOOL_TIMEOUT: the model was told the call failed. `callId` is
+    // the currentToolCallId() of that call. A call whose consent handler
+    // returns true after this is not run.
+    void toolCallAbandoned(quint64 callId);
     // An asynchronous tool reporting what it is doing (ToolCompletion::progress).
     void toolProgress(const QString& toolName, const QString& statusText);
     // Covers network errors, HTTP errors, and parse failures; requestFinished is also emitted.
@@ -659,6 +671,9 @@ private:
     QString                       m_usageAppTag;   // empty = fall back to the application name
     QString                       m_usageAgentTag; // empty = not an agent
     ToolConsentHandler            m_consentHandler;
+    quint64                       m_handlerCallId = 0;     // currentToolCallId()
+    // ponytail: never pruned - a few bytes per abandoned call (rare).
+    QSet<quint64>                 m_abandonedCallIds;
     ToolResultFilter              m_toolResultFilter;
     QThreadPool*                  m_toolPool = nullptr;        // background tools; made on first use
     // Shared with completions and background handlers, which may outlive the

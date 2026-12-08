@@ -382,6 +382,8 @@ void Client::connectProtocol()
             emit toolCompleted(name, result);
     });
     connect(m_protocol, &ProtocolBase::toolCallAbandoned, this, [this](quint64 callId) {
+        m_abandonedCallIds.insert(callId);
+        emit toolCallAbandoned(callId);
         const QList<QSharedPointer<ToolCompletion::State>> pending = m_pendingAsyncCalls;
         for (const QSharedPointer<ToolCompletion::State>& state : pending) {
             // Like the timeout: onCancelled runs, and the error result lets
@@ -1284,7 +1286,16 @@ ToolCallHandler Client::wrapHandler(const QString& toolName, const RegisteredToo
             args = Tool::normalizeEnumCase(parameterSchema, input);
         }
 
-        if (askConsent && m_consentHandler && !m_consentHandler(toolName, args)) {
+        // The handler may run an event loop in which other calls start and end.
+        const auto withCallId = [this, protocolCallId](const auto& run) {
+            const quint64 outer = m_handlerCallId;
+            m_handlerCallId = protocolCallId;
+            auto result = run();
+            m_handlerCallId = outer;
+            return result;
+        };
+        if (askConsent && m_consentHandler
+            && !withCallId([&]() { return m_consentHandler(toolName, args); })) {
 #if LOGGER_LIBRARY_AVAILABLE == 1
             m_logger.logInfo("Tool declined by consent handler: " + toolName.toStdString());
 #endif
@@ -1292,11 +1303,18 @@ ToolCallHandler Client::wrapHandler(const QString& toolName, const RegisteredToo
             return;
         }
 
+        // The CLI gave up on the call while the consent handler ran: the model
+        // was told it failed, so it must not change anything now.
+        if (protocolCallId != 0 && m_abandonedCallIds.contains(protocolCallId)) {
+            done(toolError(QStringLiteral("caller closed the connection")));
+            return;
+        }
+
         if (countInTurn)
             ++m_toolCallsThisTurn;
 
         if (!asyncInner) {
-            done(inner(args));
+            done(withCallId([&]() { return inner(args); }));
             return;
         }
 

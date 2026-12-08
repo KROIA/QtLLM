@@ -27,6 +27,7 @@ public:
         ADD_TEST(TST_ClaudeCodeFakeExe::testAuthStatus);
         ADD_TEST(TST_ClaudeCodeFakeExe::testTurn);
         ADD_TEST(TST_ClaudeCodeFakeExe::testToolCallSocketClosedWhileRunning);
+        ADD_TEST(TST_ClaudeCodeFakeExe::testConsentLearnsCallAbandoned);
     }
 
 private:
@@ -267,6 +268,86 @@ private:
 
         TEST_COMPARE(handlersReturned, 2);
         TEST_COMPARE(abandoned.size(), 1);   // not the call of the connection that stayed open
+    }
+
+    // GH #18: the consent handler sees its call's id, the client forwards
+    // toolCallAbandoned, and a call abandoned while its consent box was open
+    // is not run after the user allows it.
+    TEST_FUNCTION(testConsentLearnsCallAbandoned)
+    {
+        TEST_START;
+
+        StateGuard guard;
+        QTemporaryDir tmp;
+        TEST_ASSERT(tmp.isValid());
+        QtLLM::setDataDirectory(tmp.filePath(QStringLiteral("data")));
+#ifdef Q_OS_WIN
+        const QString cli = tmp.filePath(QStringLiteral("claude.cmd"));
+        const QByteArray script = "@echo off\r\nping -n 6 127.0.0.1 >nul\r\n";
+#else
+        const QString cli = tmp.filePath(QStringLiteral("claude"));
+        const QByteArray script = "#!/bin/sh\nsleep 5\n";
+#endif
+        QFile cliFile(cli);
+        TEST_ASSERT(cliFile.open(QIODevice::WriteOnly) && cliFile.write(script) == script.size());
+        cliFile.close();
+        cliFile.setPermissions(cliFile.permissions() | QFileDevice::ExeOwner | QFileDevice::ExeUser);
+        QtLLM::ClaudeCodeProtocol::setExecutablePath(cli);
+
+        QtLLM::Client client(QtLLM::Provider::ClaudeCode, QString());
+        int handlerRuns = 0;
+        QtLLM::Tool tool;
+        tool.setName("slow").setDescription("d");
+        client.registerTool(tool, [&](const QJsonObject&) {
+            ++handlerRuns;
+            return QJsonObject{{"status", "ok"}};
+        });
+        QList<quint64> consentIds;
+        client.setToolConsentHandler([&](const QString&, const QJsonObject&) {
+            consentIds << client.currentToolCallId();   // before the loop
+            QEventLoop box;                              // a modal consent box
+            QTimer::singleShot(400, &box, &QEventLoop::quit);
+            box.exec();
+            return true;
+        });
+        QList<quint64> abandoned;
+        QObject::connect(&client, &QtLLM::Client::toolCallAbandoned,
+                         [&](quint64 callId) { abandoned << callId; });
+        client.sendPrompt(QStringLiteral("hi"));   // starts the MCP endpoint
+
+        const QStringList configs = QDir(QtLLM::ClaudeCodeProtocol::workingDirectory())
+                                        .entryList({QStringLiteral("*-mcp.json")}, QDir::Files, QDir::Time);
+        TEST_ASSERT(!configs.isEmpty());
+        QFile configFile(QDir(QtLLM::ClaudeCodeProtocol::workingDirectory()).filePath(configs.first()));
+        TEST_ASSERT(configFile.open(QIODevice::ReadOnly));
+        const QJsonObject server = QJsonDocument::fromJson(configFile.readAll())
+                                       .object()["mcpServers"].toObject()["qtllm"].toObject();
+        const quint16 port = QUrl(server["url"].toString()).port();
+        const QByteArray auth = server["headers"].toObject()["Authorization"].toString().toLatin1();
+
+        QTcpSocket socket;
+        QTcpSocket other;
+        const QByteArray body =
+            R"({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"slow","arguments":{}}})";
+        for (QTcpSocket* s : {&socket, &other}) {
+            s->connectToHost(QHostAddress::LocalHost, port);
+            TEST_ASSERT(s->waitForConnected(3000));
+            s->write("POST /mcp HTTP/1.1\r\nAuthorization: " + auth + "\r\nContent-Length: "
+                     + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+        }
+
+        QEventLoop loop;
+        QTimer::singleShot(100, &loop, [&]() { socket.disconnectFromHost(); });   // consent boxes are open
+        QTimer::singleShot(900, &loop, &QEventLoop::quit);
+        loop.exec();
+
+        TEST_COMPARE(consentIds.size(), 2);
+        TEST_ASSERT(consentIds[0] != 0 && consentIds[1] != 0 && consentIds[0] != consentIds[1]);
+        TEST_COMPARE(abandoned.size(), 1);
+        TEST_ASSERT(consentIds.contains(abandoned.first()));
+        TEST_COMPARE(handlerRuns, 1);   // only the call whose connection stayed open
+        TEST_COMPARE(client.currentToolCallId(), quint64(0));
+        client.cancelRequest();
     }
 };
 
