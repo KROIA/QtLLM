@@ -6,7 +6,9 @@
 #include <QHeaderView>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QListWidget>
 #include <QTableWidget>
+#include <QTreeWidget>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -265,6 +267,14 @@ QWidget* ChatWindow::buildFeatureDemoPanel()
          "In the inventory table of the Playground panel, find the item with the lowest quantity "
          "and show a speech bubble on its Quantity cell (not the whole table) saying it should be "
          "reordered."},
+        {"Explain in place", "demoBubbleTree", "Bubble in a tree",
+         "In the parts tree of the Playground panel, find the part with the lowest stock and show "
+         "a speech bubble on that tree item (not the whole tree) saying it is running low. I will "
+         "scroll the tree to check that the bubble stays on the item."},
+        {"Explain in place", "demoBubbleList", "Bubble in a list",
+         "In the task list of the Playground panel, show a speech bubble on the last overdue task "
+         "(not the whole list) saying it needs attention. I will scroll the list to check that "
+         "the bubble stays on the item."},
         {"Explain in place", "demoTour", "Guided tour",
          "Give me a guided tour of this window, one step at a time with Back and Next: the "
          "statistics, the demo buttons, the agent buttons and the agent log."},
@@ -403,6 +413,34 @@ QWidget* ChatWindow::buildPlaygroundPanel()
             table->setItem(index, column, new QTableWidgetItem(row[column]));
     }
     layout->addWidget(table);
+
+    // Too many entries for their height: for anchors that must scroll with an item.
+    auto* views = new QHBoxLayout();
+    auto* tree = new QTreeWidget(box);
+    tree->setObjectName("partsTree");
+    tree->setHeaderLabels({"Part", "Stock"});
+    tree->setFixedHeight(180);
+    const char* const categories[] = {"Fasteners", "Hinges", "Brackets", "Seals",
+                                      "Springs", "Bearings", "Cables", "Tools"};
+    int stock = 7;
+    for (const char* category : categories) {
+        auto* parent = new QTreeWidgetItem(tree, {category});
+        for (int i = 1; i <= 6; ++i) {
+            stock = (stock * 37 + 11) % 400;
+            new QTreeWidgetItem(parent, {QString("%1 #%2").arg(category).arg(i), QString::number(stock)});
+        }
+    }
+    tree->expandAll();
+    tree->resizeColumnToContents(0);
+    views->addWidget(tree, 1);
+
+    auto* list = new QListWidget(box);
+    list->setObjectName("taskList");
+    list->setFixedHeight(180);
+    for (int i = 1; i <= 40; ++i)
+        list->addItem(QString("Task %1: %2").arg(i).arg(i % 7 == 0 ? "overdue" : "open"));
+    views->addWidget(list, 1);
+    layout->addLayout(views);
 
     connect(greet, &QPushButton::clicked, this, [name, shout, greeting, color]() {
         QString text = QString("Hello, %1!").arg(name->text().isEmpty() ? "stranger" : name->text());
