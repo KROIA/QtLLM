@@ -1354,7 +1354,7 @@ Everything optional is a switch the application sets in code; nothing below is o
 | UI tools | `AppInterface::setCapabilityEnabled(capability, bool)`, one flag per tool family; `setWindowDiscoveryEnabled(bool)` |
 | Application help | `AppKnowledge::setEnabled(bool)` |
 | Scripting (build) | CMake option `QTLLM_SCRIPTING` in `dependencies/ScriptHost.cmake`; `QTLLM_HAS_SCRIPTING` in code |
-| Scripting for the model | `Scripting::setEnabled(bool)`; approval per kind of script with `setApprovalRequired(kind, bool)` or `setApproval(preset)` |
+| Scripting for the model | `Scripting::setEnabled(bool)`; approval per kind of script with `setApprovalRequired(kind, bool)` or `setApproval(preset)`; `setReadOnly(bool)` holds the model's runs to reading |
 | Each method a script can call | `Scripting::setMethodEnabled(name, bool)` / `setMethodGroupEnabled(group, bool)`; tools as methods with `exposeTool` |
 | What the user may change about scripting | `Scripting::setEnabledUserConfigurable`, `setApprovalUserConfigurable`, `setMethodUserConfigurable`, `setUserMayEditScripts`, `setDebuggerEnabled` |
 | Subagents | call `registerSubagentTool()` or not; `shareTools` argument |
@@ -1479,6 +1479,7 @@ scripting->registerMethod(read, [this](const QJsonObject& args) -> QJsonValue {
 | Asynchronous methods | `ScriptCompletion::isCancelled()`: the run that called was stopped, nobody waits for the answer. `ScriptCompletion::fail(message, details)` puts `details` on the Error the script catches. A failing exposed tool's `reason` and `code` arrive that way: `catch (e) { if (e.reason === "rate_limited") ... }` |
 | Limits | `setLimits({timeoutMs, maxCalls, maxLogLines, maxConcurrentRuns, maxQueuedEvents, maxMemoryMb})`, `ScriptMethod::setMaxCallsPerRun`, `setLlmCallLimit`. `maxMemoryMb` (default 0 = off) is best effort: the growth of the whole process since the run started, checked every 50 ms (Windows and Linux); beyond it the run ends with phase `limit` |
 | Approval | `setApprovalRequired(ScriptKind, bool)` per kind (`NewReading`, `NewChanging`, `SavedReading`, `SavedChanging`, `DryRun`), `setApproval(Never \| ChangingScripts \| Always)` for all, `setApprovalHandler`; the dialog is installed by default, `QtLLM::useApprovalDialog(scripting, parent)` gives it a parent |
+| Read-only | `setReadOnly(bool)`: every `run_script` run is held to reading — a changing method fails the script, no approval is asked (needs ScriptHost with `Request::readOnlyOnly`) |
 | Debugger | `RunOptions::debug` and `statements`, `stepStatement()`, `stepRun()` (to the next call), `continueRun()`, `setBreakpoints()`, signals `runPaused(line, method, arguments, variables)`, `runCallFinished` |
 | Saved scripts | `QtLLM::ScriptLibrary`: `setDirectory`, `addReadOnlyDirectory`, `scripts()`, `save`, `remove` |
 | The application's window | `QtLLM::forwardInput(scripting, widget)`: keys and clicks as `"key"` / `"mouse"` events, `input.mouse()`. `attachCanvas(widget)` returns a `ScriptCanvas`: `gfx`, drawing and animation over the widget, also for the model's scripts. `QtLLM::exposeWidgets(scripting, widget)` returns a `ScriptUi`: the `ui.*` methods (group "UI") to read and change widgets, build dialogs and connect signals. `run_script` describes each while it is there. See [Scripting.md](Scripting.md#keys-and-the-mouse) |

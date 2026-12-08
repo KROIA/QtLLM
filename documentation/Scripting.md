@@ -294,6 +294,8 @@ Whether the user sees a script of the model, and agrees, before it runs, is deci
 
 A script that runs unasked as a reading one is held to that while changing scripts of the same origin need approval: its first call to a changing method stops it (phase `approval`).
 
+`setReadOnly(true)` holds every run the model asks for to reading, whatever its kind: a changing method fails the script with the same read-only error, and no approval is asked, since nothing can change. `run_script`'s description tells the model so. For an assistant with a read-only mode. Runs of the application and the user are not affected.
+
 The user decides the same in Settings > Scripts, with one check box per kind under "Ask before running". `setApprovalUserConfigurable(kind, false)` takes one kind out of the user's hands, `setApprovalUserConfigurable(false)` all of them.
 
 The built-in dialog shows the code, the arguments and the methods the script uses, marked as reading or changing. The user can run it, test-run it (a dry run, with the result shown in the dialog) or decline with a reason that goes back to the model. "Do not ask again for this script in this session" remembers the exact code.

@@ -152,6 +152,13 @@ public:
     void setModelMaySaveScripts(bool allowed);
     bool modelMaySaveScripts() const { return m_modelMaySave; }
 
+    // Holds every run the model asks for (run_script) to reading: a method
+    // that changes something fails the script with a read-only error, and no
+    // approval is asked - nothing can change. Runs of the application and
+    // the user are not affected. run_script's description says so. Default false.
+    void setReadOnly(bool readOnly);
+    bool isReadOnly() const { return m_readOnly; }
+
 private:
     void syncTools();
     void syncExposedTools();
@@ -177,6 +184,7 @@ private:
 
     ApiDelivery          m_apiDelivery = ApiDelivery::OnDemand;
     bool                 m_modelMaySave = true;
+    bool                 m_readOnly = false;
 
     // The model's runs. requestRun() does not say which run it started; the
     // one run_script waits for is m_pending until runStarted names it.

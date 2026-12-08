@@ -55,6 +55,7 @@ public:
         ADD_TEST(TST_Scripting::testToolResultFilter);
         ADD_TEST(TST_Scripting::testCompletionIsCancelled);
         ADD_TEST(TST_Scripting::testDroppedCallStopsRun);
+        ADD_TEST(TST_Scripting::testReadOnlyRuns);
         ADD_TEST(TST_Scripting::testLogUnderReservedName);
         ADD_TEST(TST_Scripting::testBackgroundToolCancelledOnShutdown);
         ADD_TEST(TST_Scripting::testAbandonAndShutdownTimeout);
@@ -1016,6 +1017,58 @@ private:
         TEST_COMPARE(result["phase"].toString(), QString("cancelled"));
         TEST_ASSERT(held.isCancelled());
         TEST_ASSERT(QtLLM::ScriptCompletion().isCancelled());
+    }
+
+    // GH #22: setReadOnly holds the model's runs to reading - a changing
+    // method fails the script, nobody is asked; reading scripts run.
+    TEST_FUNCTION(testReadOnlyRuns)
+    {
+        TEST_START;
+
+        FakeApi api;
+        QtLLM::Client client("key", api.url());
+        QtLLM::Scripting scripting(&client);
+        Db db;
+        registerDb(scripting, db);
+        scripting.setApproval(QtLLM::Scripting::Approval::Always);
+        int asked = 0;
+        scripting.setApprovalHandler([&](const QtLLM::Scripting::ApprovalRequest&,
+                                         std::function<void(const QtLLM::Scripting::ApprovalDecision&)> decide) {
+            ++asked;
+            QtLLM::Scripting::ApprovalDecision yes;
+            yes.approved = true;
+            decide(yes);
+        });
+        scripting.setReadOnly(true);
+        TEST_ASSERT(scripting.isReadOnly());
+
+        auto call = [&](const QString& code) {
+            QJsonObject result;
+            bool done = false;
+            client.callTool("run_script", QJsonObject{{"code", code}}, [&](const QJsonObject& r) {
+                result = r;
+                done = true;
+            });
+            spin([&]() { return done; });
+            return result;
+        };
+
+        QJsonObject result = call("db.setStatus('o1', 'archived'); return 1;");
+        TEST_COMPARE(asked, 0);
+        TEST_COMPARE(result["status"].toString(), QString("error"));
+        TEST_ASSERT(QJsonDocument(result).toJson().contains("may only read"));
+        TEST_COMPARE(db.writes, 0);
+
+        result = call("return db.list().length;");
+        TEST_COMPARE(asked, 0);
+        TEST_COMPARE(result["status"].toString(), QString("ok"));
+        TEST_COMPARE(result["result"].toInt(), 6);
+
+        // Off again: the changing script is asked for, and runs.
+        scripting.setReadOnly(false);
+        result = call("db.setStatus('o1', 'archived'); return 1;");
+        TEST_COMPARE(asked, 1);
+        TEST_COMPARE(db.archived(), 1);
     }
 
     // GH #19: a run_script call dropped while its script runs stops the run.

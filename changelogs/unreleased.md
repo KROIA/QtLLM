@@ -4,6 +4,7 @@
 
 | Tag | Change |
 |---:|---|
+| ![feature] | `Scripting::setReadOnly()`: every run the model asks for is held to reading - a changing method fails the script, no approval is asked (#22). Needs ScriptHost with `ScriptEngine::Request::readOnlyOnly`. |
 | ![feature] | `Client::systemPrompt()` returns the prompt last set; tests cover the system prompt on a new client and after `clearConversation()` for Claude, Ollama and OpenAI (#24) |
 | ![feature] | `ChatDockWidget::setClearGuard()` can keep the conversation when the clear button is clicked; `requestClear()` clears from code the same way (#20) |
 | ![feature] | `Client::toolCallAbandoned()` and `Client::currentToolCallId()`: a consent handler or synchronous tool handler learns when the Claude Code CLI abandoned its call; a call abandoned while its consent box was open is no longer run after the user allows it (#18) |

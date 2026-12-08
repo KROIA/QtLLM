@@ -157,6 +157,14 @@ void Scripting::setModelMaySaveScripts(bool allowed)
     syncTools();
 }
 
+void Scripting::setReadOnly(bool readOnly)
+{
+    if (m_readOnly == readOnly)
+        return;
+    m_readOnly = readOnly;
+    syncTools();
+}
+
 // ------------------------------------------------------------ tools as methods
 
 void Scripting::exposeTool(const QString& toolName, bool expose)
@@ -514,6 +522,9 @@ void Scripting::syncTools()
             "should stay keeps its script alive (gfx.onFrame, setTimeout, on()) - start it with "
             "background and end it with stop_script. The full gfx API is in script_api.");
     }
+    if (m_readOnly)
+        description += QStringLiteral(
+            " Your scripts may only read: a method that changes something fails the script.");
     const int timeoutMs = limits().timeoutMs;
     if (timeoutMs > 0)
         description += QStringLiteral(" Every script ends after %1 seconds.").arg(timeoutMs / 1000);
@@ -572,6 +583,7 @@ void Scripting::syncTools()
             request.name = input.value("name").toString().trimmed();
             request.args = input.value("args").toObject();
             request.dryRun = input.value("dry_run").toBool();
+            request.readOnlyOnly = self->m_readOnly;
             if (request.code.trimmed().isEmpty()) {
                 if (request.name.isEmpty()) {
                     done.finish(toolError(QStringLiteral("pass the script as `code`")));
