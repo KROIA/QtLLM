@@ -1412,8 +1412,13 @@ private:
         tool.setName("gui").setDescription("Asks the client thread.");
         auto entered = QSharedPointer<std::atomic<bool>>::create(false);
         auto result = QSharedPointer<std::atomic<int>>::create(-1);   // 1 = value, 0 = nullopt
-        client->registerBackgroundTool(tool, [entered, result](const QJsonObject&, const QtLLM::BackgroundToolContext& context) {
+        auto deleting = QSharedPointer<std::atomic<bool>>::create(false);
+        client->registerBackgroundTool(tool, [entered, result, deleting](const QJsonObject&, const QtLLM::BackgroundToolContext& context) {
             entered->store(true);
+            // Ask only once the client thread is in ~Client: asked earlier, the
+            // test's spin() would run the posted function.
+            while (!deleting->load())
+                QThread::msleep(1);
             // The client thread is busy in ~Client and never runs the posted function.
             const auto value = context.runOnClientThread([]() { return QJsonValue(1); });
             result->store(value ? 1 : 0);
@@ -1423,6 +1428,7 @@ private:
         TEST_ASSERT(spin([&]() { return entered->load(); }, 5000));
         QElapsedTimer timer;
         timer.start();
+        deleting->store(true);
         delete client;
         TEST_ASSERT(timer.elapsed() < 1500);   // shutdown timeout is 3000 ms
         TEST_ASSERT(spin([&]() { return result->load() == 0; }, 5000));
