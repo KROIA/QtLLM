@@ -88,6 +88,7 @@ Detailed documentation is in the [`documentation/`](documentation/) folder:
 
 | Version | Highlights |
 |---|---|
+| [1.7.0](changelogs/1.7.0.md) | Cancel keeps the turn in the history (interrupt instead of rollback), Settings dialog keeps the Scripts tab across an engine swap |
 | [1.6.0](changelogs/1.6.0.md) | Background tool pools and client-thread step, stop a script on declined consent, stopped scripts drop their tool calls, translatable tool titles |
 | [1.5.0](changelogs/1.5.0.md) | Clear guard, read-only scripting, abandoned tool calls, system prompt getter, start-up translations, no console window |
 | [1.4.2](changelogs/1.4.2.md) | Claude Code token cost estimate |
