@@ -245,9 +245,14 @@ public:
     void setProvider(Provider provider, const QString& url, const QString& apiKey = QString());
     Provider provider() const { return m_provider; }
 
-    // Abort the turn in flight, if any: the request is cancelled, queued
-    // prompts are dropped and the unanswered prompt is removed from the
-    // history. requestFinished() is emitted; responseReady() and
+    // Abort the turn in flight, if any: the request is cancelled and queued
+    // prompts are dropped. The cancelled turn stays in the history, like an
+    // interrupt in Claude Code: its prompt, the answer text received so far,
+    // completed tool calls with their results; tool calls still running get
+    // the result "Cancelled by the user", and the model is told that the
+    // request was interrupted. The next prompt continues with that context.
+    // With setRollbackCancelledTurns(true) the turn is removed instead.
+    // requestFinished() is emitted; responseReady() and
     // errorOccurred() are not. A tool handler that is already running is not
     // interrupted - its result is discarded; an asynchronous tool the turn
     // still waits for is told through ToolCompletion::onCancelled(), calls
@@ -256,6 +261,12 @@ public:
     // already received and is still being processed (cancelling from inside a
     // responseDelta() handler stops the remaining deltas).
     void cancelRequest();
+
+    // true: cancelRequest() removes the cancelled turn from the history (the
+    // unanswered prompt and everything after it) instead of keeping it.
+    // Default false. A turn that fails with an error is always rolled back.
+    void setRollbackCancelledTurns(bool enabled) { m_rollbackCancelledTurns = enabled; }
+    bool rollbackCancelledTurns() const { return m_rollbackCancelledTurns; }
 
     // True while a chat turn is running: from sendPrompt() until
     // responseReady(), a turn error, or cancelRequest(). Prompts queued behind
@@ -706,6 +717,8 @@ private:
     QStringList                   m_allowedModels, m_blockedModels;
     double                        m_costLimitUsd = 0.0;
     bool                          m_parallelToolCalls = true;
+    bool                          m_rollbackCancelledTurns = false;
+    QString                       m_turnText;   // answer text streamed in the turn in flight
     bool                          m_visionSupported = true;
     QJsonArray                    m_history;
     ProtocolBase*                 m_protocol;

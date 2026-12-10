@@ -54,7 +54,7 @@ public:
                   const QMap<QString, ToolCallHandler>& handlers) override;
 
     void beginTurn(const QString& userMessage) override;
-    bool cancelTurn() override;
+    bool cancelTurn(bool keepTurn = false) override;
     void clearHistory() override;
     // The CLI owns the conversation, so a replaced history means: start a new
     // CLI session and hand it the (single, summarizing) message with the next
@@ -141,6 +141,10 @@ private:
     bool            m_turnInProgress = false;
     QQueue<QString> m_pendingTurns;
     int             m_historyLenBeforeTurn = 0;
+    QString         m_turnText;            // streamed text of the turn, kept when it is interrupted
+    QString         m_turnSessionId;       // session_id of the stream's init line
+    bool            m_interruptedPending = false;   // the next prompt starts with the interrupt marker
+    bool            m_resumeAdopted = false;        // m_sessionId came from a cancelled turn's init line
 
     QElapsedTimer m_turnTimer;
     int  m_turnToolCalls      = 0;

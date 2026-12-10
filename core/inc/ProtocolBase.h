@@ -79,10 +79,19 @@ public:
     bool parallelToolCalls() const { return m_parallelToolCalls; }
 
     // Abort the in-flight turn (and drop queued ones): the pending request is
-    // cancelled, everything the turn appended to the history is rolled back and
-    // requestFinished() is emitted. No responseReady()/errorOccurred() follows.
-    // Returns false (and does nothing) when no turn is in flight.
-    virtual bool cancelTurn() = 0;
+    // cancelled and requestFinished() is emitted. No responseReady()/errorOccurred()
+    // follows. Returns false (and does nothing) when no turn is in flight.
+    // keepTurn false: everything the turn appended to the history is rolled back.
+    // keepTurn true (an interrupt): the turn stays - the prompt, the text that
+    // was streamed, completed tool calls with their results, an error result
+    // (cancelledToolResult()) for those still running - followed by a user-side
+    // interruptedMarker(), so the next prompt continues with the full context.
+    virtual bool cancelTurn(bool keepTurn = false) = 0;
+
+    // The user-side text a kept (interrupted) turn ends with, and the result
+    // given to a tool call that was still running when the turn was interrupted.
+    static QString interruptedMarker() { return QStringLiteral("[Request interrupted by the user]"); }
+    static QString cancelledToolResult() { return QStringLiteral("Cancelled by the user"); }
 
     virtual void clearHistory() = 0;
 

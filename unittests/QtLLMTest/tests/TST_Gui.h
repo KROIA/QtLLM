@@ -280,7 +280,7 @@ private:
 
         TEST_COMPARE(finished, 1);
         TEST_COMPARE(responses, 0);
-        TEST_ASSERT(client.conversationHistory().isEmpty());
+        TEST_COMPARE(client.conversationHistory().size(), 1);   // the prompt stays
         TEST_ASSERT(!visible(cancel));
         TEST_ASSERT(!visible(find<QLabel>("qtllm_loadingLabel", &dock)));
     }

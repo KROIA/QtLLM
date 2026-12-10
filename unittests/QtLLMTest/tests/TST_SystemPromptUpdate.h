@@ -30,6 +30,7 @@ public:
         ADD_TEST(TST_SystemPromptUpdate::testNoDuplicateUpdate);
         ADD_TEST(TST_SystemPromptUpdate::testChangeBack);
         ADD_TEST(TST_SystemPromptUpdate::testCancelKeepsPendingUpdate);
+        ADD_TEST(TST_SystemPromptUpdate::testCancelKeepsUpdateInKeptTurn);
         ADD_TEST(TST_SystemPromptUpdate::testCompactionResendsUpdate);
         ADD_TEST(TST_SystemPromptUpdate::testClearConversationFoldsBack);
         ADD_TEST(TST_SystemPromptUpdate::testNewClientAndGetter);
@@ -229,6 +230,7 @@ private:
         api.replies.enqueue(FakeApi::textReply("one"));
 
         QtLLM::Client client("key", api.url());
+        client.setRollbackCancelledTurns(true);   // the cancelled turn is removed: its update is due again
         client.setSystemPrompt("PROMPT-A");
         runTurn(client, "q1");
         client.setSystemPrompt("PROMPT-B");
@@ -245,6 +247,33 @@ private:
         const QJsonArray blocks = lastMessage(api.messageBodies.last())["content"].toArray();
         TEST_COMPARE(blocks.first().toObject()["text"].toString(), update("PROMPT-B"));
         TEST_COMPARE(countUpdates(api.messageBodies.last()), 1);
+    }
+
+    // The cancelled turn stays in the history with the update it carried:
+    // the next prompt does not send it again.
+    TEST_FUNCTION(testCancelKeepsUpdateInKeptTurn)
+    {
+        TEST_START;
+
+        FakeApi api;
+        api.replies.enqueue(FakeApi::textReply("one"));
+
+        QtLLM::Client client("key", api.url());
+        client.setSystemPrompt("PROMPT-A");
+        runTurn(client, "q1");
+        client.setSystemPrompt("PROMPT-B");
+
+        api.silent = true;
+        client.sendPrompt("q2");
+        TEST_ASSERT(spinUntil([&]() { return api.messageRequests == 2; }));
+        client.cancelRequest();
+        TEST_COMPARE(countUpdates(compact(client.exportConversation()["messages"])), 1);
+
+        api.silent = false;
+        api.replies.enqueue(FakeApi::textReply("three"));
+        TEST_COMPARE(runTurn(client, "q3"), QString("three"));
+        TEST_COMPARE(countUpdates(api.messageBodies.last()), 1);   // the one inside q2
+        TEST_COMPARE(systemText(api.messageBodies.last()), QString("PROMPT-A"));
     }
 
     TEST_FUNCTION(testCompactionResendsUpdate)

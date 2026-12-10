@@ -56,13 +56,15 @@ bool startsTurn(const QJsonValue& message)
     if (obj["role"].toString() != QLatin1String("user"))
         return false;
     if (obj["content"].isString())
-        return true;
+        return obj["content"].toString() != ProtocolBase::interruptedMarker();
     // A prompt with pictures is an array as well.
-    for (const QJsonValue& block : obj["content"].toArray()) {
+    const QJsonArray blocks = obj["content"].toArray();
+    for (const QJsonValue& block : blocks) {
         if (block.toObject()["type"].toString() == QLatin1String("tool_result"))
             return false;
     }
-    return true;
+    // The marker of an interrupted turn is not a prompt.
+    return !(blocks.size() == 1 && blocks[0].toObject()["text"].toString() == ProtocolBase::interruptedMarker());
 }
 
 const char* const kFindTools = "find_tools";
@@ -108,6 +110,8 @@ QJsonArray simplifiedHistory(const QJsonArray& messages)
         // A system prompt update the protocol put in front is not the user's text.
         if (role == QLatin1String("user"))
             text = ProtocolBase::withoutSystemPromptUpdate(text);
+        if (role == QLatin1String("user") && text == ProtocolBase::interruptedMarker())
+            continue;   // for the model only
         if (!text.isEmpty())
             simple.append(QJsonObject{{"role", role}, {"content", text}});
     }
@@ -372,8 +376,10 @@ void Client::connectProtocol()
     // Nothing is passed on once no turn is running: a protocol may still be
     // working through data it had already received when the turn was cancelled.
     connect(m_protocol, &ProtocolBase::responseDelta, this, [this](const QString& text) {
-        if (!m_compacting && m_turnsInFlight > 0)
+        if (!m_compacting && m_turnsInFlight > 0) {
+            m_turnText += text;
             emit responseDelta(text);
+        }
     });
     connect(m_protocol, &ProtocolBase::reasoningDelta, this, [this](const QString& text) {
         if (!m_compacting && m_turnsInFlight > 0)
@@ -449,6 +455,7 @@ void Client::onProtocolResponseReady(const QString& text)
     // A turn that was cancelled while its answer was on the way.
     if (m_turnsInFlight == 0)
         return;
+    m_turnText.clear();
     setAvailable(true);
     --m_turnsInFlight;
     updateBusy();
@@ -1551,6 +1558,8 @@ void Client::sendPrompt(const QString& userMessage, const QList<QImage>& promptI
     msg["role"]    = "user";
     msg["content"] = userMessage;
     m_history.append(msg);
+    if (m_turnsInFlight == 0)
+        m_turnText.clear();
     m_toolCallsThisTurn = 0;
     m_limitSignalEmitted = false;
     ++m_turnsInFlight;
@@ -1650,7 +1659,10 @@ void Client::sendToolMessage(const QString& toolName, const QJsonObject& input)
 
 void Client::cancelRequest()
 {
-    if (!m_protocol->cancelTurn())
+    // A compaction has no turn worth keeping.
+    const bool keep = !m_rollbackCancelledTurns && !m_compacting;
+    const int queued = m_turnsInFlight - 1;
+    if (!m_protocol->cancelTurn(keep))
         return;
     dropPendingAsyncCalls(true);
     m_turnsInFlight = 0;
@@ -1660,9 +1672,23 @@ void Client::cancelRequest()
         m_promptsDuringCompaction.clear();
         emit compactionFailed(QStringLiteral("Compaction was cancelled"));
     }
-    // Same bookkeeping as a failed turn: the prompt never got an answer.
-    if (!m_history.isEmpty() && m_history.last().toObject()["role"].toString() == "user")
-        m_history.removeAt(m_history.size() - 1);
+    const auto dropLastUser = [this]() {
+        if (!m_history.isEmpty() && m_history.last().toObject()["role"].toString() == "user")
+            m_history.removeAt(m_history.size() - 1);
+    };
+    if (keep) {
+        // Prompts that were queued behind the turn never reached the model.
+        // ponytail: counts turns, so a tool-completion turn (no history entry)
+        // in the queue makes it drop one prompt too many.
+        for (int i = 0; i < queued; ++i)
+            dropLastUser();
+        if (!m_turnText.isEmpty())
+            m_history.append(QJsonObject{{"role", "assistant"}, {"content", m_turnText}});
+    } else {
+        // Same bookkeeping as a failed turn: the prompt never got an answer.
+        dropLastUser();
+    }
+    m_turnText.clear();
     emit contextChanged();
 }
 

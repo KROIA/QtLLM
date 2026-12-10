@@ -34,6 +34,7 @@
 #include "tests/TST_CredentialStore.h"
 #include "tests/TST_Translations.h"
 #include "tests/TST_TurnState.h"
+#include "tests/TST_CancelKeepsTurn.h"
 #include "tests/TST_ToolSearch.h"
 #include "tests/TST_SystemPromptUpdate.h"
 #include "tests/TST_ServerCompaction.h"

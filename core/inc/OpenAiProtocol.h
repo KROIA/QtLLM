@@ -46,7 +46,7 @@ public:
     // pictures. false: prompt pictures and tool-result pictures are left out
     // of the request (tool results keep their "images": N note). Default true.
     void setVisionSupported(bool supported) { m_visionSupported = supported; }
-    bool cancelTurn() override;
+    bool cancelTurn(bool keepTurn = false) override;
     void clearHistory() override;
     void replaceHistory(const QJsonArray& messages) override;
     void clearStats() override;
@@ -76,6 +76,8 @@ private:
     void        finishTurn(const QString& text);
     void        failTurn(const QString& message);
     void        rollbackFailedTurn();
+    // cancelTurn(true): appends what the interrupted turn leaves in the history.
+    void        keepInterruptedTurn();
 
     // One round of tool calls; handlers may answer later and in any order.
     struct ToolRound
@@ -133,6 +135,7 @@ private:
     bool                m_turnInProgress = false;
     QQueue<QJsonObject> m_pendingTurns;
     int                 m_historyLenBeforeTurn = 0;
+    QSharedPointer<ToolRound> m_currentRound;   // the round whose calls are still running
     int                 m_turnGeneration = 0;   // bumped whenever a turn ends
 
     static constexpr int kMaxToolIterations = 25;

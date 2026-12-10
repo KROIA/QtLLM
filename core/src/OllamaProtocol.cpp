@@ -118,6 +118,7 @@ void OllamaProtocol::startNewTurn(const QJsonObject& userMessage)
     m_turnTimerStarted = false;
     m_turnToolIterations = 0;
     m_historyLenBeforeTurn = m_history.size();
+    m_currentRound.reset();
 
     // Not a system message: many templates reject or drop one after the first.
     QJsonObject message = userMessage;
@@ -344,7 +345,7 @@ void OllamaProtocol::onStreamFinished()
     processResponse(response);
 }
 
-bool OllamaProtocol::cancelTurn()
+bool OllamaProtocol::cancelTurn(bool keepTurn)
 {
     if (!m_turnInProgress)
         return false;
@@ -352,7 +353,11 @@ bool OllamaProtocol::cancelTurn()
     m_transport->abort();
     m_showTransport->abort();
     m_pendingTurns.clear();
-    rollbackFailedTurn();
+    if (keepTurn)
+        keepInterruptedTurn();
+    else
+        rollbackFailedTurn();
+    m_currentRound.reset();
     emit requestFinished();
     drainQueue();
     return true;
@@ -548,6 +553,7 @@ void OllamaProtocol::executeToolCalls(const QJsonArray& toolCalls, const QString
     round->pending = count;
     round->generation = m_turnGeneration;
     round->text = text;
+    m_currentRound = round;
 
     QPointer<OllamaProtocol> self(this);
 
@@ -642,6 +648,7 @@ void OllamaProtocol::executeToolCalls(const QJsonArray& toolCalls, const QString
 
 void OllamaProtocol::finishToolRound(const QSharedPointer<ToolRound>& round)
 {
+    m_currentRound.reset();
     for (const QJsonObject& result : round->results)
         m_history.append(result);
 
@@ -662,6 +669,26 @@ void OllamaProtocol::onTransportError(const QString& message)
 {
     emit transportFailed();
     failTurn(message);
+}
+
+void OllamaProtocol::keepInterruptedTurn()
+{
+    if (m_currentRound) {
+        // The assistant message with the calls is the last one in the history.
+        const QJsonArray calls = m_history.last().toObject()["tool_calls"].toArray();
+        for (int i = 0; i < calls.size(); ++i) {
+            m_history.append(m_currentRound->done[i]
+                ? m_currentRound->results[i]
+                : QJsonObject{{"role", "tool"},
+                              {"tool_name", calls[i].toObject()["function"].toObject()["name"]},
+                              {"content", cancelledToolResult()}});
+        }
+    } else if (m_streamEmitted > 0) {
+        // Only what was shown; text held back as a possible tool call was not.
+        m_history.append(QJsonObject{{"role", "assistant"},
+                                     {"content", m_streamContent.left(m_streamEmitted)}});
+    }
+    m_history.append(QJsonObject{{"role", "user"}, {"content", interruptedMarker()}});
 }
 
 void OllamaProtocol::rollbackFailedTurn()

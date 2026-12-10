@@ -32,7 +32,7 @@ public:
     void beginTurn(const QString& userMessage) override;
     void beginTurn(const QString& userMessage, const QJsonArray& images) override;
     bool supportsImageInput() const override { return true; }
-    bool cancelTurn() override;
+    bool cancelTurn(bool keepTurn = false) override;
     void clearHistory() override;
     void replaceHistory(const QJsonArray& messages) override;
     // Sent as options.num_ctx, so the server really works with the window the
@@ -79,6 +79,8 @@ private:
     // Called on every hard failure so a dangling, never-answered user/tool
     // entry doesn't linger in - and corrupt the shape of - the next request.
     void        rollbackFailedTurn();
+    // cancelTurn(true): appends what the interrupted turn leaves in the history.
+    void        keepInterruptedTurn();
     // fetchModels() only reports models Ollama itself says support tool
     // calling. /api/tags doesn't carry that info, so after listing model
     // names this queries /api/show for each one in turn (its "capabilities"
@@ -121,6 +123,7 @@ private:
     bool            m_turnInProgress{false};
     QQueue<QJsonObject> m_pendingTurns;   // complete user messages
     int             m_historyLenBeforeTurn = 0;
+    QSharedPointer<ToolRound> m_currentRound;   // the round whose calls are still running
 
     // Tool-use loop guard. Local models loop on a failing tool far more
     // readily than hosted ones, and nothing else ends such a turn.

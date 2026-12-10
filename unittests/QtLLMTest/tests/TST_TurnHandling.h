@@ -186,7 +186,12 @@ private:
         TEST_COMPARE(finished, 1);
         TEST_COMPARE(responses, 0);
         TEST_COMPARE(errors, 0);
-        TEST_ASSERT(client.exportConversation()["messages"].toArray().isEmpty());
+        // The cancelled prompt stays, followed by the interrupt marker; the
+        // queued one never reached the model.
+        const QJsonArray kept = client.exportConversation()["messages"].toArray();
+        TEST_COMPARE(kept.size(), 2);
+        TEST_ASSERT(!QJsonDocument(kept).toJson().contains("queued"));
+        TEST_ASSERT(QJsonDocument(kept).toJson().contains(QtLLM::ProtocolBase::interruptedMarker().toUtf8()));
 
         // The client is usable again afterwards.
         api.silent = false;
@@ -1130,13 +1135,17 @@ private:
         TEST_ASSERT(spinUntil([&]() { return !kept.isFinished() && api.messageRequests == 1
                                              && client.exportConversation()["messages"].toArray().size() == 2; }));
         client.cancelRequest();
-        TEST_ASSERT(client.exportConversation()["messages"].toArray().isEmpty());
+        // prompt, the call, and its result "Cancelled by the user" + the marker
+        TEST_COMPARE(client.exportConversation()["messages"].toArray().size(), 3);
+        TEST_ASSERT(QJsonDocument(client.exportConversation()["messages"].toArray()).toJson()
+                        .contains("Cancelled by the user"));
 
         kept.finish(QtLLM::toolOk({{"late", true}}));
         spinUntil([]() { return false; }, 150);
         TEST_COMPARE(responses, 0);
         TEST_COMPARE(api.messageRequests, 1);           // nothing was sent for the late result
-        TEST_ASSERT(client.exportConversation()["messages"].toArray().isEmpty());
+        TEST_COMPARE(client.exportConversation()["messages"].toArray().size(), 3);
+        TEST_ASSERT(!QJsonDocument(client.exportConversation()["messages"].toArray()).toJson().contains("late"));
 
         TEST_COMPARE(runTurn(client, "again").response, QString("fresh"));
     }

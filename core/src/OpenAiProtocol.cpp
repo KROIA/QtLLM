@@ -135,6 +135,7 @@ void OpenAiProtocol::startNewTurn(const QJsonObject& userMessage)
     m_retryCount           = 0;
     m_turnTimerStarted     = false;
     m_historyLenBeforeTurn = m_history.size();
+    m_currentRound.reset();
 
     // Not a system message: many templates reject or drop one after the first.
     QJsonObject message = userMessage;
@@ -568,6 +569,7 @@ void OpenAiProtocol::executeToolCalls(const QJsonArray& toolCalls, const QString
     round->pending = count;
     round->generation = m_turnGeneration;
     round->text = text;
+    m_currentRound = round;
 
     // A handler may run a nested event loop in which the turn is cancelled or
     // this object destroyed; every step re-checks both.
@@ -645,6 +647,7 @@ void OpenAiProtocol::executeToolCalls(const QJsonArray& toolCalls, const QString
 
 void OpenAiProtocol::finishToolRound(const QSharedPointer<ToolRound>& round)
 {
+    m_currentRound.reset();
     QJsonArray imageParts;
     for (int i = 0; i < round->results.size(); ++i) {
         m_history.append(round->results[i]);
@@ -673,14 +676,18 @@ void OpenAiProtocol::finishToolRound(const QSharedPointer<ToolRound>& round)
     sendRequest();
 }
 
-bool OpenAiProtocol::cancelTurn()
+bool OpenAiProtocol::cancelTurn(bool keepTurn)
 {
     if (!m_turnInProgress)
         return false;
     ++m_cancelCount;
     m_transport->abort();
     m_pendingTurns.clear();
-    rollbackFailedTurn();
+    if (keepTurn)
+        keepInterruptedTurn();
+    else
+        rollbackFailedTurn();
+    m_currentRound.reset();
     emit requestFinished();
     drainQueue();
     return true;
@@ -732,6 +739,25 @@ void OpenAiProtocol::finishTurn(const QString& text)
     emit responseReady(text);
     emit statsReady(stats);
     drainQueue();
+}
+
+void OpenAiProtocol::keepInterruptedTurn()
+{
+    if (m_currentRound) {
+        // The assistant message with the calls is the last one in the history.
+        const QJsonArray calls = m_history.last().toObject()["tool_calls"].toArray();
+        for (int i = 0; i < calls.size(); ++i) {
+            m_history.append(m_currentRound->done[i]
+                ? m_currentRound->results[i]
+                : QJsonObject{{"role", "tool"}, {"tool_call_id", calls[i].toObject()["id"]},
+                              {"content", cancelledToolResult()}});
+        }
+    } else if (m_streamEmitted > 0) {
+        // Only what was shown; text held back as a possible tool call was not.
+        m_history.append(QJsonObject{{"role", "assistant"},
+                                     {"content", m_streamContent.left(m_streamEmitted)}});
+    }
+    m_history.append(QJsonObject{{"role", "user"}, {"content", interruptedMarker()}});
 }
 
 void OpenAiProtocol::rollbackFailedTurn()

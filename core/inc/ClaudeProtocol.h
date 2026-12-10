@@ -46,7 +46,7 @@ public:
     void beginTurn(const QString& userMessage, const QJsonArray& images) override;
     bool supportsImageInput() const override { return true; }
 
-    bool cancelTurn() override;
+    bool cancelTurn(bool keepTurn = false) override;
     void clearHistory() override;
     void replaceHistory(const QJsonArray& messages) override;
     void clearStats() override;
@@ -112,6 +112,8 @@ private:
     // unanswered entry there previously broke (or silently hung) the very
     // next send.
     void        rollbackFailedTurn();
+    // cancelTurn(true): appends what the interrupted turn leaves in the history.
+    void        keepInterruptedTurn();
     // Current models bind every thinking block to the exact system prompt,
     // tool list and messages that preceded it. Enabling/disabling a tool
     // mid-conversation breaks that binding and the API rejects the next
@@ -179,6 +181,7 @@ private:
     bool           m_turnInProgress{false};
     QQueue<QJsonObject> m_pendingTurns;   // complete user messages
     int            m_historyLenBeforeTurn = 0;
+    QSharedPointer<ToolRound> m_currentRound;   // the round whose calls are still running
 
     // Tool-use loop guard
     static constexpr int kMaxToolIterations = 25;

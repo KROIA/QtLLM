@@ -206,12 +206,16 @@ void ClaudeCodeProtocol::clearHistory()
     m_history = QJsonArray();
     m_sessionId.clear();
     m_carryOver.clear();
+    m_interruptedPending = false;
+    m_resumeAdopted = false;
 }
 
 void ClaudeCodeProtocol::replaceHistory(const QJsonArray& messages)
 {
     m_history = messages;
     m_sessionId.clear();
+    m_interruptedPending = false;
+    m_resumeAdopted = false;
     QStringList parts;
     for (const QJsonValue& message : messages)
         parts.append(message.toObject()["content"].toString());
@@ -264,12 +268,16 @@ void ClaudeCodeProtocol::rollbackFailedTurn()
 void ClaudeCodeProtocol::failTurn(const QString& message)
 {
     rollbackFailedTurn();
+    // The CLI may not have saved a session killed mid-turn, so a resume of it
+    // can fail: start the next turn fresh with the kept history as text.
+    if (m_resumeAdopted)
+        replaceHistory(m_history);
     emit errorOccurred(message);
     emit requestFinished();
     drainQueue();
 }
 
-bool ClaudeCodeProtocol::cancelTurn()
+bool ClaudeCodeProtocol::cancelTurn(bool keepTurn)
 {
     if (!m_turnInProgress)
         return false;
@@ -281,7 +289,22 @@ bool ClaudeCodeProtocol::cancelTurn()
         m_process = nullptr;
     }
     m_pendingTurns.clear();
-    rollbackFailedTurn();
+    if (keepTurn) {
+        if (!m_turnText.isEmpty())
+            m_history.append(QJsonObject{{"role", "assistant"}, {"content", m_turnText}});
+        m_history.append(QJsonObject{{"role", "user"}, {"content", interruptedMarker()}});
+        // The CLI cannot be told what was interrupted: the next prompt says so.
+        // ponytail: the session is only known from the stream-json init line; a
+        // turn cancelled before it, or without streaming, starts a fresh session
+        // that has no memory of the kept turn.
+        m_interruptedPending = true;
+        if (!m_turnSessionId.isEmpty() && m_turnSessionId != m_sessionId) {
+            m_sessionId = m_turnSessionId;
+            m_resumeAdopted = true;
+        }
+    } else {
+        rollbackFailedTurn();
+    }
     emit requestFinished();
     drainQueue();
     return true;
@@ -292,6 +315,8 @@ void ClaudeCodeProtocol::startNewTurn(const QString& userMessage)
     m_turnInProgress       = true;
     m_turnToolCalls        = 0;
     m_historyLenBeforeTurn = m_history.size();
+    m_turnText.clear();
+    m_turnSessionId.clear();
     m_turnTimer.start();
 
     // Escaped only in the history: Client strips a leading update from it.
@@ -399,6 +424,10 @@ void ClaudeCodeProtocol::startNewTurn(const QString& userMessage)
         process->write((m_carryOver + QStringLiteral("\n\n")).toUtf8());
         m_carryOver.clear();
     }
+    if (m_interruptedPending) {
+        process->write((interruptedMarker() + QStringLiteral("\n\n")).toUtf8());
+        m_interruptedPending = false;
+    }
     process->write(userMessage.toUtf8());
     process->closeWriteChannel();
 }
@@ -414,6 +443,13 @@ void ClaudeCodeProtocol::onProcessOutput()
     while (cancelCount == m_cancelCount && (end = m_stdout.indexOf('\n', m_stdoutParsed)) >= 0) {
         const QByteArray line = m_stdout.mid(m_stdoutParsed, end - m_stdoutParsed);
         m_stdoutParsed = end + 1;
+        if (m_turnSessionId.isEmpty() && line.contains("\"init\"")) {
+            const QJsonObject init = QJsonDocument::fromJson(line).object();
+            if (init["subtype"].toString() == QLatin1String("init")) {
+                m_turnSessionId = init["session_id"].toString();
+                continue;
+            }
+        }
         if (!line.contains("text_delta"))
             continue;   // cheap filter: most lines are not text
         const QJsonObject obj = QJsonDocument::fromJson(line).object();
@@ -421,8 +457,10 @@ void ClaudeCodeProtocol::onProcessOutput()
         if (obj["type"].toString() != QLatin1String("stream_event") || !obj["parent_tool_use_id"].isNull())
             continue;
         const QJsonObject delta = obj["event"].toObject()["delta"].toObject();
-        if (delta["type"].toString() == QLatin1String("text_delta") && !delta["text"].toString().isEmpty())
+        if (delta["type"].toString() == QLatin1String("text_delta") && !delta["text"].toString().isEmpty()) {
+            m_turnText += delta["text"].toString();
             emit responseDelta(delta["text"].toString());
+        }
     }
 }
 
@@ -456,6 +494,7 @@ void ClaudeCodeProtocol::onProcessFinished(int exitCode)
 
     if (!sessionId.isEmpty())
         m_sessionId = sessionId;
+    m_resumeAdopted = false;
     m_history.append(QJsonObject{{"role", "assistant"}, {"content", text}});
     finishTurn(text, result);
 }

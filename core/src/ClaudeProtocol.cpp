@@ -155,6 +155,7 @@ void ClaudeProtocol::startNewTurn(const QJsonObject& userMessage)
     m_thinkingStripped            = false;
     m_turnTimerStarted            = false;
     m_historyLenBeforeTurn        = m_history.size();
+    m_currentRound.reset();
 
     // A compaction request adds no message: a due update stays due.
     if (!m_serverCompacting)
@@ -450,14 +451,18 @@ void ClaudeProtocol::onStreamFinished()
     processResponse(response);
 }
 
-bool ClaudeProtocol::cancelTurn()
+bool ClaudeProtocol::cancelTurn(bool keepTurn)
 {
     if (!m_turnInProgress)
         return false;
     ++m_cancelCount;
     m_transport->abort();
     m_pendingTurns.clear();
-    rollbackFailedTurn();
+    if (keepTurn && !m_serverCompacting)
+        keepInterruptedTurn();
+    else
+        rollbackFailedTurn();
+    m_currentRound.reset();
     emit requestFinished();
     drainQueue();
     return true;
@@ -982,6 +987,7 @@ void ClaudeProtocol::executeToolCalls(const QJsonArray& toolUseBlocks, const QJs
     round->pending = count;
     round->generation = m_turnGeneration;
     round->content = content;
+    m_currentRound = round;
     if (count == 0) {
         finishToolRound(round);
         return;
@@ -1087,6 +1093,7 @@ void ClaudeProtocol::executeToolCalls(const QJsonArray& toolUseBlocks, const QJs
 
 void ClaudeProtocol::finishToolRound(const QSharedPointer<ToolRound>& round)
 {
+    m_currentRound.reset();
     QJsonArray toolResults;
     for (const QJsonObject& result : round->results)
         toolResults.append(result);
@@ -1154,6 +1161,43 @@ void ClaudeProtocol::stripThinkingBlocks()
     }
     m_history = stripped;
     m_historyLenBeforeTurn -= removedBeforeTurn;   // keeps rollback aligned
+}
+
+void ClaudeProtocol::keepInterruptedTurn()
+{
+    const QJsonObject marker{{"type", "text"}, {"text", interruptedMarker()}};
+    // Tool calls under way: every tool_use needs a result, and the result
+    // message carries the marker so the roles keep alternating.
+    if (m_currentRound) {
+        QJsonArray results;
+        int i = 0;
+        for (const QJsonValue& val : m_currentRound->content) {
+            const QJsonObject block = val.toObject();
+            if (block["type"].toString() != QLatin1String("tool_use"))
+                continue;
+            if (m_currentRound->done[i])
+                results.append(m_currentRound->results[i]);
+            else
+                results.append(QJsonObject{{"type", "tool_result"}, {"tool_use_id", block["id"]},
+                                           {"content", cancelledToolResult()}, {"is_error", true}});
+            ++i;
+        }
+        results.append(marker);
+        m_history.append(QJsonObject{{"role", "user"}, {"content", results}});
+        return;
+    }
+    // What was streamed and shown. A partial thinking block has no signature
+    // and a partial tool_use no complete input: neither can be sent back.
+    QString text;
+    for (const QJsonObject& block : m_streamBlocks) {
+        if (block["type"].toString() == QLatin1String("text"))
+            text += block["text"].toString();
+    }
+    if (!text.isEmpty())
+        m_history.append(QJsonObject{{"role", "assistant"},
+                                     {"content", QJsonArray{QJsonObject{{"type", "text"}, {"text", text}}}}});
+    // Consecutive user messages are merged by the API.
+    m_history.append(QJsonObject{{"role", "user"}, {"content", QJsonArray{marker}}});
 }
 
 void ClaudeProtocol::rollbackFailedTurn()
