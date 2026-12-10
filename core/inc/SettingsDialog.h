@@ -152,7 +152,10 @@ namespace QtLLM
         // Bind the application's script engine (a QtLLM::Scripting): the
         // "Scripts" tab then shows its switches, saved scripts, methods and
         // runs. The switches are applied with the Tools tab's (Apply) and
-        // dropped on Cancel. The tab is ScriptHost's ScriptsWidget. In a build
+        // dropped on Cancel. The tab is hidden while no engine is bound; if it
+        // was the current tab, it becomes current again when an engine is bound
+        // (unless the user picked another tab meanwhile), so swapping engines
+        // keeps the user's tab. The tab is ScriptHost's ScriptsWidget. In a build
         // without scripting (QTLLM_SCRIPTING=OFF) both do nothing and there is
         // no tab.
         void setScripting(ScriptHost::ScriptEngine* scripting);
@@ -260,6 +263,7 @@ namespace QtLLM
         QWidget*                  m_scriptsPage = nullptr;
         QPointer<QObject>         m_scripting;
         bool                      m_scriptsTabWanted = true;    // setTabVisible(Tab::Scripts, ...)
+        bool                      m_restoreScriptsTab = false;  // Scripts was current when the engine went away
         QList<QWidget*>           m_tabPages;                   // by Tab
         QFormLayout*              m_formLayout = nullptr;
         QLabel*                   m_modelHintLabel = nullptr;

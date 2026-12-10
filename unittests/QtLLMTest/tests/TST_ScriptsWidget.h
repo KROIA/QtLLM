@@ -52,6 +52,7 @@ public:
         ADD_TEST(TST_ScriptsWidget::testEditorReference);
         ADD_TEST(TST_ScriptsWidget::testRuns);
         ADD_TEST(TST_ScriptsWidget::testSettingsDialogTab);
+        ADD_TEST(TST_ScriptsWidget::testSettingsDialogTabSurvivesEngineSwap);
     }
 
 private:
@@ -656,6 +657,49 @@ private:
         enabled->click();
         dialog.findChild<QPushButton*>("qtllm_applyButton")->click();
         TEST_ASSERT(!scripting.isEnabled());
+    }
+
+    // #30: swapping the engine keeps the Scripts tab current.
+    TEST_FUNCTION(testSettingsDialogTabSurvivesEngineSwap)
+    {
+        TEST_START;
+
+        QtLLM::Client client(QtLLM::Provider::Ollama, "http://127.0.0.1:9");
+        QtLLM::SettingsDialog dialog;
+        auto* tabs = dialog.findChild<QTabWidget*>("qtllm_settingsTabs");
+        QWidget* scriptsPage = dialog.scriptsWidget();
+
+        // Unbind, then bind a new engine.
+        QtLLM::Scripting first(&client);
+        dialog.setScripting(&first);
+        tabs->setCurrentWidget(scriptsPage);
+        dialog.setScripting(nullptr);
+        TEST_ASSERT(tabs->currentWidget() != scriptsPage);
+        QtLLM::Scripting second(&client);
+        dialog.setScripting(&second);
+        TEST_ASSERT(tabs->currentWidget() == scriptsPage);
+
+        // The engine is destroyed, then a new one is bound.
+        {
+            QtLLM::Scripting third(&client);
+            dialog.setScripting(&third);
+            TEST_ASSERT(tabs->currentWidget() == scriptsPage);
+        }
+        TEST_ASSERT(!dialog.isTabVisible(QtLLM::SettingsDialog::Tab::Scripts));
+        dialog.setScripting(&second);
+        TEST_ASSERT(tabs->currentWidget() == scriptsPage);
+
+        // The user picked another tab meanwhile: theirs wins.
+        dialog.setScripting(nullptr);
+        tabs->setCurrentWidget(dialog.toolSettingsWidget());
+        dialog.setScripting(&first);
+        TEST_ASSERT(tabs->currentWidget() == dialog.toolSettingsWidget());
+
+        // Hidden by the application: no return to it.
+        tabs->setCurrentWidget(scriptsPage);
+        dialog.setTabVisible(QtLLM::SettingsDialog::Tab::Scripts, false);
+        dialog.setTabVisible(QtLLM::SettingsDialog::Tab::Scripts, true);
+        TEST_ASSERT(tabs->currentWidget() != scriptsPage);
     }
 };
 

@@ -275,6 +275,8 @@ namespace QtLLM
         // By Tab: the tabs are not in the order of the enum.
         m_tabPages = {settingsPage, m_toolSettings, m_statsWidget, contextPage, m_agentsWidget, m_scriptsPage};
         updateScriptsTab();
+        // The user picking a tab ends a pending return to Scripts (#30).
+        connect(m_tabWidget, &QTabWidget::currentChanged, this, [this] { m_restoreScriptsTab = false; });
 
         mainLayout->addWidget(m_tabWidget, 1);
 
@@ -784,8 +786,23 @@ namespace QtLLM
 
     void SettingsDialog::updateScriptsTab()
     {
-        m_tabWidget->setTabVisible(m_tabWidget->indexOf(m_scriptsPage),
-                                   m_scriptsTabWanted && m_scripting);
+        const int index = m_tabWidget->indexOf(m_scriptsPage);
+        const bool show = m_scriptsTabWanted && m_scripting;
+        const bool wasCurrent = m_tabWidget->currentIndex() == index;
+        // Hiding the current tab makes QTabWidget select another one (and emit
+        // currentChanged), so the flag is set only afterwards.
+        m_tabWidget->setTabVisible(index, show);
+        if (!show) {
+            // Hidden only because no engine is bound: come back once one is.
+            // Hidden by the application (setTabVisible): stay away.
+            if (!m_scriptsTabWanted)
+                m_restoreScriptsTab = false;
+            else if (wasCurrent)
+                m_restoreScriptsTab = true;
+        } else if (m_restoreScriptsTab) {
+            m_restoreScriptsTab = false;
+            m_tabWidget->setCurrentIndex(index);
+        }
     }
 
     SettingsDialog::Provider SettingsDialog::provider() const

@@ -749,7 +749,7 @@ The **Agents** tab is a read-only view of every live [`Agent`](#qtllmagent) in t
 | `setTabVisible(Tab, bool)` / `isTabVisible(Tab)` | Hide a tab (`Settings, Tools, Statistics, Context, Agents, Scripts`) |
 | `setAvailableProviders(QList<Provider>)` | Which providers the user can choose from |
 | `toolSettingsWidget()` | The Tools tab's list ([`ToolSettingsWidget`](#qtllmtoolsettingswidget)) |
-| `setScripting(ScriptHost::ScriptEngine*)` / `scriptsWidget()` | Bind the application's `Scripting`: adds the **Scripts** tab. `scriptsWidget()` returns that tab's `ScriptsWidget`. Without scripting built in both do nothing |
+| `setScripting(ScriptHost::ScriptEngine*)` / `scriptsWidget()` | Bind the application's `Scripting`: adds the **Scripts** tab. Unbinding (`nullptr`, or the engine being destroyed) hides it; if it was the current tab, it becomes current again when an engine is bound, unless the user picked another tab meanwhile, so swapping engines keeps the user's tab. `scriptsWidget()` returns that tab's `ScriptsWidget`. Without scripting built in both do nothing |
 | `isModelAllowed(Provider, QString model)` | Whether the model passes that provider's `ProviderPolicy` (`allowedModels` / `blockedModels`) |
 | `showToolCalls()` / `setShowToolCalls(bool)` | The "Show tool calls in the chat" check box on the Settings tab (debug option: tool calls as cards in the chat, see `ChatDockWidget::setShowToolCalls`) |
 | `setFontSizeLabel(QString)` | Text of the font size row's label (default `"Font Size:"`) |
