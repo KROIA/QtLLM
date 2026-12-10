@@ -118,7 +118,7 @@ void ToolSettingsWidget::refresh()
         for (const Tool& tool : tools) {
             const QString name = tool.name();
             const bool locked = !m_client->isToolUserConfigurable(name);
-            QString text = QStringLiteral("%1  (%2)").arg(tool.title().isEmpty() ? name : tool.title(), name);
+            QString text = QStringLiteral("%1  (%2)").arg(tool.title().isEmpty() ? name : tool.displayTitle(), name);
             if (locked)
                 text += tr("  - set by the application");
 

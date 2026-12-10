@@ -554,7 +554,7 @@ void Scripting::syncTools()
         // ---- run_script
         Tool runTool;
         runTool.setName(QLatin1String(kRunScript))
-               .setTitle(QStringLiteral("Run script"))
+               .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Run script"))
                .setGroup(group)
                .setStatusText(QString::fromUtf8("Running a script…"))
                .setDescription(description)
@@ -648,7 +648,7 @@ void Scripting::syncTools()
         // ---- script_status
         Tool statusTool;
         statusTool.setName(QLatin1String(kScriptStatus))
-                  .setTitle(QStringLiteral("Script status"))
+                  .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Script status"))
                   .setGroup(group)
                   .setReadOnly(true)
                   .setDescription(QStringLiteral(
@@ -684,7 +684,7 @@ void Scripting::syncTools()
         // ---- stop_script
         Tool stopTool;
         stopTool.setName(QLatin1String(kStopScript))
-                .setTitle(QStringLiteral("Stop script"))
+                .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Stop script"))
                 .setGroup(group)
                 .setDescription(QStringLiteral(
                     "Ends a running script you started, and returns how it ended. What it changed "
@@ -717,7 +717,7 @@ void Scripting::syncTools()
         if (m_apiDelivery == ApiDelivery::OnDemand) {
             Tool apiTool;
             apiTool.setName(QLatin1String(kScriptApi))
-                   .setTitle(QStringLiteral("Script interface"))
+                   .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Script interface"))
                    .setGroup(group)
                    .setReadOnly(true)
                    .setDescription(QStringLiteral(
@@ -747,7 +747,7 @@ void Scripting::syncTools()
         if (withLibrary) {
             Tool listTool;
             listTool.setName(QLatin1String(kListScripts))
-                    .setTitle(QStringLiteral("List scripts"))
+                    .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "List scripts"))
                     .setGroup(group)
                     .setReadOnly(true)
                     .setDescription(QStringLiteral(
@@ -769,7 +769,7 @@ void Scripting::syncTools()
 
             Tool readTool;
             readTool.setName(QLatin1String(kReadScript))
-                    .setTitle(QStringLiteral("Read script"))
+                    .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Read script"))
                     .setGroup(group)
                     .setReadOnly(true)
                     .setDescription(QStringLiteral("The code of a saved script, to see how it works or to adapt it."))
@@ -799,7 +799,7 @@ void Scripting::syncTools()
                                        QStringLiteral("What it is for"));
                 Tool saveTool;
                 saveTool.setName(QLatin1String(kSaveScript))
-                        .setTitle(QStringLiteral("Save script"))
+                        .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Save script"))
                         .setGroup(group)
                         .setDescription(QStringLiteral(
                             "Save a script for later use, by you or by the user. Worth it for a script "

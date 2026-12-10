@@ -100,6 +100,7 @@ public:
     QString name() const;
     QString description() const;
     QString title() const;
+    QString displayTitle() const;   // title() translated with the loaded translations; unknown titles pass through
     QString group() const;
     QString statusText() const;
 

@@ -27,6 +27,7 @@ public:
         ADD_TEST(TST_Translations::testSettingsTextsAreTranslated);
         ADD_TEST(TST_Translations::testChatDockTextsAreTranslated);
         ADD_TEST(TST_Translations::testStartupLocale);
+        ADD_TEST(TST_Translations::testToolDisplayTitle);
     }
 
 private:
@@ -45,6 +46,22 @@ private:
         QLocale::setDefault(QLocale(QLocale::French, QLocale::France));
         TEST_COMPARE(QtLLM::startupLocale().language(), QLocale::French);
         QLocale::setDefault(before);
+    }
+
+    // GH #25: a tool's display title follows the language; titles of the
+    // application (no translation) come back unchanged.
+    TEST_FUNCTION(testToolDisplayTitle)
+    {
+        TEST_START;
+        QtLLM::Tool run = QtLLM::Tool().setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Run script"));
+        QtLLM::Tool own = QtLLM::Tool().setTitle("Create circle");
+        TEST_COMPARE(run.displayTitle(), QString("Run script"));
+        TEST_ASSERT(QtLLM::loadTranslations(QLocale(QLocale::German)));
+        TEST_COMPARE(run.displayTitle(), QString("Skript ausführen"));
+        TEST_COMPARE(run.title(), QString("Run script"));
+        TEST_COMPARE(own.displayTitle(), QString("Create circle"));
+        QtLLM::loadTranslations(QLocale(QLocale::English));
+        TEST_COMPARE(run.displayTitle(), QString("Run script"));
     }
 
     // The visible texts of the settings window's buttons, left to right.

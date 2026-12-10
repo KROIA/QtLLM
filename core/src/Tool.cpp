@@ -1,4 +1,5 @@
 #include "Tool.h"
+#include <QCoreApplication>
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QJsonValue>
@@ -185,6 +186,11 @@ QString Tool::description() const
 QString Tool::title() const
 {
     return m_title;
+}
+
+QString Tool::displayTitle() const
+{
+    return QCoreApplication::translate("QtLLM::Tool", m_title.toUtf8().constData());
 }
 
 QString Tool::group() const

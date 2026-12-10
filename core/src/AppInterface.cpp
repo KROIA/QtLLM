@@ -532,7 +532,7 @@ QList<AppInterface::ToolEntry> AppInterface::toolsFor(Capability capability)
     case Capability::ReadActions: {
         Tool tool;
         tool.setName("ui_list_actions")
-            .setTitle("List menu actions")
+            .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "List menu actions"))
             .setStatusText("Reading the application's menus…")
             .setDescription(
                 "List the commands of the host application's menus and toolbars. Each entry: "
@@ -548,7 +548,7 @@ QList<AppInterface::ToolEntry> AppInterface::toolsFor(Capability capability)
     case Capability::TriggerActions: {
         Tool tool;
         tool.setName("ui_trigger_action")
-            .setTitle("Run menu action")
+            .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Run menu action"))
             .setStatusText("Running a menu command…")
             .setDescription(
                 "Run a menu or toolbar command, exactly as if the user clicked it. Disabled "
@@ -561,7 +561,7 @@ QList<AppInterface::ToolEntry> AppInterface::toolsFor(Capability capability)
     case Capability::ReadWidgets: {
         Tool tree;
         tree.setName("ui_get_widget_tree")
-            .setTitle("Read widget tree")
+            .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Read widget tree"))
             .setStatusText("Reading the window layout…")
             .setDescription(
                 "Return the widget hierarchy of the application windows as a compact tree: id, "
@@ -578,7 +578,7 @@ QList<AppInterface::ToolEntry> AppInterface::toolsFor(Capability capability)
 
         Tool find;
         find.setName("ui_find_widgets")
-            .setTitle("Find widgets")
+            .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Find widgets"))
             .setStatusText("Searching the user interface…")
             .setDescription(
                 "Find widgets anywhere in the application windows and return their ids, class and "
@@ -593,7 +593,7 @@ QList<AppInterface::ToolEntry> AppInterface::toolsFor(Capability capability)
 
         Tool details;
         details.setName("ui_get_widget")
-            .setTitle("Read widget")
+            .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Read widget"))
             .setStatusText("Reading a widget…")
             .setDescription(
                 "Return the details of one widget, depending on its type: full text, value and "
@@ -604,7 +604,7 @@ QList<AppInterface::ToolEntry> AppInterface::toolsFor(Capability capability)
 
         Tool windows;
         windows.setName("ui_list_windows")
-            .setTitle("List windows")
+            .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "List windows"))
             .setStatusText("Listing the application windows…")
             .setDescription(
                 "List the application windows you can see: id (the first step of every widget id "
@@ -618,7 +618,7 @@ QList<AppInterface::ToolEntry> AppInterface::toolsFor(Capability capability)
     case Capability::ReadProperties: {
         Tool tool;
         tool.setName("ui_get_properties")
-            .setTitle("Read widget properties")
+            .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Read widget properties"))
             .setStatusText("Reading widget properties…")
             .setDescription(
                 "Read Qt properties (QMetaProperty) of a widget. Without 'names' you get the "
@@ -633,7 +633,7 @@ QList<AppInterface::ToolEntry> AppInterface::toolsFor(Capability capability)
     case Capability::WriteProperties: {
         Tool tool;
         tool.setName("ui_set_property")
-            .setTitle("Change widget property")
+            .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Change widget property"))
             .setStatusText("Changing a widget…")
             .setDescription(
                 "Set a Qt property of a widget, e.g. a field's text, a spin box value, a check "
@@ -651,7 +651,7 @@ QList<AppInterface::ToolEntry> AppInterface::toolsFor(Capability capability)
 
         Tool undo;
         undo.setName("ui_undo_property_change")
-            .setTitle("Undo property change")
+            .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Undo property change"))
             .setStatusText("Undoing a widget change…")
             .setDescription("Revert the most recent ui_set_property change, putting the old value "
                             "back. Call it repeatedly to go further back. Returns how many earlier "
@@ -662,7 +662,7 @@ QList<AppInterface::ToolEntry> AppInterface::toolsFor(Capability capability)
     case Capability::ReadLayouts: {
         Tool tool;
         tool.setName("ui_get_layout")
-            .setTitle("Read layout")
+            .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Read layout"))
             .setStatusText("Reading a layout…")
             .setDescription(
                 "Describe the layout of a container widget: type, spacing, margins [l,t,r,b] and "
@@ -679,7 +679,7 @@ QList<AppInterface::ToolEntry> AppInterface::toolsFor(Capability capability)
     case Capability::ModifyLayouts: {
         Tool modify;
         modify.setName("ui_modify_layout")
-            .setTitle("Change layout")
+            .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Change layout"))
             .setStatusText("Rearranging the window…")
             .setDescription(
                 "Change a layout as read with ui_get_layout. Operations: set_spacing (value), "
@@ -708,7 +708,7 @@ QList<AppInterface::ToolEntry> AppInterface::toolsFor(Capability capability)
 
         Tool undo;
         undo.setName("ui_undo_layout_change")
-            .setTitle("Undo layout change")
+            .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Undo layout change"))
             .setStatusText("Undoing a layout change…")
             .setDescription("Revert the most recent ui_modify_layout change. Returns how many "
                             "earlier changes remain undoable.");
@@ -718,7 +718,7 @@ QList<AppInterface::ToolEntry> AppInterface::toolsFor(Capability capability)
     case Capability::Screenshots: {
         Tool tool;
         tool.setName("ui_screenshot")
-            .setTitle("Screenshot")
+            .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Screenshot"))
             .setStatusText("Taking a screenshot…")
             .setDescription(
                 "Return a picture of an application window or a single widget. Prefer a widget "
@@ -737,7 +737,7 @@ QList<AppInterface::ToolEntry> AppInterface::toolsFor(Capability capability)
     case Capability::WidgetColors: {
         Tool set;
         set.setName("ui_set_widget_colors")
-            .setTitle("Colour widget")
+            .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Colour widget"))
             .setStatusText("Changing widget colours…")
             .setDescription(
                 "Change the colours of one widget: background, text and/or border. Only the "
@@ -757,7 +757,7 @@ QList<AppInterface::ToolEntry> AppInterface::toolsFor(Capability capability)
 
         Tool restore;
         restore.setName("ui_restore_widget_colors")
-            .setTitle("Restore widget colours")
+            .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Restore widget colours"))
             .setStatusText("Restoring widget colours…")
             .setDescription("Give a widget changed with ui_set_widget_colors its original "
                             "colours back. Without an id, every changed widget is restored.")
@@ -769,7 +769,7 @@ QList<AppInterface::ToolEntry> AppInterface::toolsFor(Capability capability)
         const QStringList names = themeNames();
         Tool list;
         list.setName("ui_list_themes")
-            .setTitle("List themes")
+            .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "List themes"))
             .setStatusText("Reading the themes…")
             .setDescription("List the colour themes this application offers, with a short "
                             "description each, and which one is active.");
@@ -777,7 +777,7 @@ QList<AppInterface::ToolEntry> AppInterface::toolsFor(Capability capability)
 
         Tool set;
         set.setName("ui_set_theme")
-            .setTitle("Switch theme")
+            .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Switch theme"))
             .setStatusText("Switching the theme…")
             .setDescription("Switch the whole application to one of its predefined colour "
                             "themes. Only the listed themes exist; a theme cannot be created "

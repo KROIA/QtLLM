@@ -441,7 +441,7 @@ void registerAgentMessagingTools(Client* client)
 
     Tool list;
     list.setName(kListAgents)
-        .setTitle("List agents")
+        .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "List agents"))
         .setGroup("Agents")
         .setStatusText("Looking up the agents...")
         .setReadOnly(true)
@@ -466,7 +466,7 @@ void registerAgentMessagingTools(Client* client)
 
     Tool message;
     message.setName(kMessageAgent)
-        .setTitle("Message agent")
+        .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Message agent"))
         .setGroup("Agents")
         .setStatusText("Waiting for another agent...")
         .setDescription(
@@ -543,7 +543,7 @@ void registerSubagentTool(Client* client,
 
     Tool tool;
     tool.setName("run_subagent")
-        .setTitle("Subagent")
+        .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Subagent"))
         .setStatusText("A subagent is working…")
         .setDescription(
             "Hand a self-contained task to a background agent and get its answer back. The "

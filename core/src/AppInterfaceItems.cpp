@@ -325,7 +325,7 @@ void AppInterface::syncItemTools()
     if (isCapabilityEnabled(Capability::ReadItems)) {
         Tool tool;
         tool.setName("ui_get_items")
-            .setTitle("Read items")
+            .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Read items"))
             .setStatusText("Reading list items...")
             .setDescription(
                 "Read the items of a list, table, tree, combo box or tab widget. Each row has its "
@@ -355,7 +355,7 @@ void AppInterface::syncItemTools()
     if (isCapabilityEnabled(Capability::SelectItems)) {
         Tool tool;
         tool.setName("ui_select_item")
-            .setTitle("Select item")
+            .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Select item"))
             .setStatusText("Selecting an item...")
             .setDescription(
                 "Select an item of a list, table, tree, combo box or tab widget as the user would "
@@ -382,7 +382,7 @@ void AppInterface::syncItemTools()
     if (isCapabilityEnabled(Capability::EditItems)) {
         Tool tool;
         tool.setName("ui_set_item_text")
-            .setTitle("Edit item")
+            .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Edit item"))
             .setStatusText("Editing an item...")
             .setDescription(
                 "Change the text and/or the check box of one cell in a list, table or tree, as "

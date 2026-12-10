@@ -119,7 +119,7 @@ void AppInterface::syncGuidanceTools()
     if (bubbles) {
         Tool tool;
         tool.setName("ui_show_bubble")
-            .setTitle("Show speech bubble")
+            .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Show speech bubble"))
             .setDescription(
                 "Show a speech bubble that points at a widget (or at a point in the window) and "
                 "explains something about it, right where it is. Keep the text short - one or two "
@@ -142,7 +142,7 @@ void AppInterface::syncGuidanceTools()
     if (tours) {
         Tool tool;
         tool.setName("ui_show_tour")
-            .setTitle("Show guided tour")
+            .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Show guided tour"))
             .setDescription(
                 "Explain a procedure of several steps with numbered speech bubbles, each pointing "
                 "at the widget its step concerns. mode 'all_at_once' shows every bubble at the "
@@ -167,20 +167,20 @@ void AppInterface::syncGuidanceTools()
     if (bubbles || tours) {
         Tool closeTool;
         closeTool.setName("ui_close_bubble")
-            .setTitle("Close bubble or tour")
+            .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Close bubble or tour"))
             .setDescription("Close one speech bubble or one tour by its id.")
             .addParameter("id", "string", "Bubble id or tour id.", true);
         add(closeTool, [this](const QJsonObject& args) { return closeBubble(args); });
 
         Tool clearTool;
         clearTool.setName("ui_clear_bubbles")
-            .setTitle("Clear bubbles")
+            .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Clear bubbles"))
             .setDescription("Close every speech bubble and tour.");
         add(clearTool, [this](const QJsonObject& args) { return clearBubbles(args); });
 
         Tool listTool;
         listTool.setName("ui_list_guidance")
-            .setTitle("List guidance")
+            .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "List guidance"))
             .setDescription(
                 "List the bubbles and tours currently shown, and which bubbles the user has "
                 "closed. Check before adding more, so the window does not fill up with leftovers.");

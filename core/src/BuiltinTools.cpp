@@ -75,7 +75,7 @@ void registerFileDialog(Client* client, QWidget* dialogParent)
             "Use this whenever a file or folder on the user's machine is needed — "
             "never guess paths. 'filter' uses Qt syntax, e.g. "
             "\"Images (*.png *.jpg);;All files (*.*)\".")
-        .setTitle("File dialog")
+        .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "File dialog"))
         .setGroup("Dialogs")
         .setStatusText("Waiting for file selection…")
         .addEnumParameter("mode",
@@ -144,7 +144,7 @@ void registerMessageBox(Client* client, QWidget* dialogParent)
             "the message; type 'question' asks a yes/no question and returns the "
             "answer. For decisions with more than two options use "
             "ask_user_question instead (if available).")
-        .setTitle("Message box")
+        .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Message box"))
         .setGroup("Dialogs")
         .setStatusText("Waiting for user confirmation…")
         .addEnumParameter("type", {"info", "warning", "question"},
@@ -192,7 +192,7 @@ void registerColorPicker(Client* client, QWidget* dialogParent)
             "result in your reply, write the hex code (e.g. #ff8800) — the chat "
             "renders a colored rectangle next to it automatically, so do not "
             "describe the color in words or list RGB numbers.")
-        .setTitle("Color picker")
+        .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Color picker"))
         .setGroup("Dialogs")
         .setStatusText("Waiting for color selection…")
         .addParameter("initialColor", "string",
@@ -207,7 +207,7 @@ void registerColorPicker(Client* client, QWidget* dialogParent)
             initial = Qt::white;
 
         QColorDialog* dialog = new QColorDialog(initial, parent);
-        dialog->setWindowTitle(args.value("title").toString(QStringLiteral("Select color")));
+        dialog->setWindowTitle(args.value("title").toString(QCoreApplication::translate("QtLLM::BuiltinTools", "Select color")));
         QObject::connect(dialog, &QDialog::finished, dialog, [dialog, done](int result) {
             const QColor color = dialog->selectedColor();
             if (result != QDialog::Accepted || !color.isValid()) {
@@ -232,7 +232,7 @@ void registerClipboardRead(Client* client)
         .setDescription(
             "Read the current text content of the system clipboard. Returns an "
             "empty string when the clipboard is empty or holds no text.")
-        .setTitle("Read clipboard")
+        .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Read clipboard"))
         .setGroup("Clipboard")
         .setStatusText("Reading clipboard…");
 
@@ -250,7 +250,7 @@ void registerClipboardWrite(Client* client)
     tool.setName("clipboard_write")
         .setDescription("Place text on the system clipboard so the user can "
                         "paste it elsewhere.")
-        .setTitle("Write clipboard")
+        .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Write clipboard"))
         .setGroup("Clipboard")
         .setStatusText("Writing clipboard…")
         .addParameter("text", "string", "The text to place on the clipboard.", true);
@@ -273,7 +273,7 @@ void registerCurrentDateTime(Client* client)
         .setDescription(
             "Get the user's current local date and time, UTC time and timezone. "
             "Use this instead of guessing — you have no internal clock.")
-        .setTitle("Current date/time")
+        .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Current date/time"))
         .setGroup("System");
 
     client->registerTool(tool, [](const QJsonObject&) -> QJsonObject {
@@ -294,7 +294,7 @@ void registerWait(Client* client)
             "Pause for a number of seconds, then continue. Use it when you are asked to wait, "
             "or to give the application time after starting something that takes a moment, "
             "before you look at the result. Returns when the time is over.")
-        .setTitle("Wait")
+        .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Wait"))
         .setGroup("System")
         .setStatusText("Waiting…")
         .setReadOnly(true)
@@ -317,7 +317,7 @@ void registerSystemInfo(Client* client)
         .setDescription(
             "Get information about the user's environment: operating system, "
             "Qt version, UI language/locale, application name and screen size.")
-        .setTitle("System info")
+        .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "System info"))
         .setGroup("System");
 
     client->registerTool(tool, [](const QJsonObject&) -> QJsonObject {
@@ -345,7 +345,7 @@ void registerOpenUrl(Client* client)
             "Open a URL in the user's default browser (or default handler for "
             "the scheme). Use for documentation links or web pages the user "
             "should see.")
-        .setTitle("Open URL")
+        .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Open URL"))
         .setGroup("System")
         .setStatusText("Opening URL…")
         .addParameter("url", "string",
@@ -502,7 +502,7 @@ void registerListDirectory(Client* client, QWidget* dialogParent, bool confirm)
             "('file'/'dir') and size in bytes per entry, 'limit' entries at a "
             "time (default 200). When 'truncated' is true, call again with "
             "'offset' set to the returned 'nextOffset' to get the rest.")
-        .setTitle("List directory")
+        .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "List directory"))
         .setGroup("Filesystem")
         .setStatusText("Listing directory…")
         .addParameter("path", "string", "Absolute directory path.", true)
@@ -562,7 +562,7 @@ void registerReadTextFile(Client* client, QWidget* dialogParent, bool confirm)
             "again with 'offset' set to the returned 'nextOffset' to read on. "
             "Read only as much as the task needs - everything read stays in "
             "the conversation.")
-        .setTitle("Read text file")
+        .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Read text file"))
         .setGroup("Filesystem")
         .setStatusText("Reading file…")
         .addParameter("path", "string", "Absolute file path.", true)
@@ -617,7 +617,7 @@ void registerWriteTextFile(Client* client, QWidget* dialogParent, bool confirm)
             "Write text (UTF-8) to a file, creating it if needed. Set append to "
             "true to add to the end instead of overwriting. Parent directories "
             "must exist.")
-        .setTitle("Write text file")
+        .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Write text file"))
         .setGroup("Filesystem")
         .setStatusText("Writing file…")
         .addParameter("path", "string", "Absolute file path.", true)
@@ -799,7 +799,7 @@ void registerRepeatingTask(Client* client, ChatDockWidget* chat)
             "appends a chat message each tick (avoid for fast intervals). Set "
             "notifyWhenDone to true only if you need to be called back when "
             "the task finishes — that starts a new model turn and costs tokens.")
-        .setTitle("Start repeating task")
+        .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Start repeating task"))
         .setGroup("Automation")
         .addParameter("intervalMs", "integer",
                       "Interval between ticks in milliseconds (minimum 100).", true)
@@ -822,7 +822,7 @@ void registerRepeatingTask(Client* client, ChatDockWidget* chat)
     cancelTool.setName("cancel_repeating_task")
         .setDescription("Cancel a repeating task started with "
                         "start_repeating_task.")
-        .setTitle("Cancel repeating task")
+        .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Cancel repeating task"))
         .setGroup("Automation")
         .addParameter("id", "string", "Id of the task to cancel.", true);
     client->registerTool(cancelTool, [manager](const QJsonObject& args) {
@@ -833,7 +833,7 @@ void registerRepeatingTask(Client* client, ChatDockWidget* chat)
     listTool.setName("list_repeating_tasks")
         .setDescription("List all currently running repeating tasks with their "
                         "id, interval and progress.")
-        .setTitle("List repeating tasks")
+        .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "List repeating tasks"))
         .setGroup("Automation");
     client->registerTool(listTool, [manager](const QJsonObject&) {
         return manager->list();

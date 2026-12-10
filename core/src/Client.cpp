@@ -1088,7 +1088,7 @@ void Client::addDeferredToolAccess(QList<QJsonObject>& schemas,
 
     Tool find;
     find.setName(kFindTools)
-        .setTitle("Find tools")
+        .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Find tools"))
         .setDescription(QStringLiteral(
             "More tools exist than are listed in this request: %1. Search them by what you want "
             "to do; each match comes with its name, description and parameters. Then run it "
@@ -1099,7 +1099,7 @@ void Client::addDeferredToolAccess(QList<QJsonObject>& schemas,
                       "Words for the task or the tool, e.g. \"read table cells\".");
     Tool call;
     call.setName(kCallTool)
-        .setTitle("Call tool")
+        .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Call tool"))
         .setDescription("Run a tool that find_tools reported. 'arguments' must match the "
                         "parameters find_tools gave for it.")
         .addParameter("name", "string", "Tool name, exactly as find_tools reported it.", true)

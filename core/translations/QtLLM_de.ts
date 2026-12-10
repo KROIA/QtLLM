@@ -198,6 +198,10 @@
 <context>
     <name>QtLLM::BuiltinTools</name>
     <message>
+        <source>Select color</source>
+        <translation>Farbe auswählen</translation>
+    </message>
+    <message>
         <source>Allow filesystem access?</source>
         <translation>Dateisystemzugriff erlauben?</translation>
     </message>
@@ -753,6 +757,241 @@ Nicht verwenden, wenn sich das Modell noch an frühere Details dieses Chats erin
     <message>
         <source>Other</source>
         <translation>Sonstige</translation>
+    </message>
+</context>
+<context>
+    <name>QtLLM::Tool</name>
+    <message>
+        <source>Call tool</source>
+        <translation>Werkzeug aufrufen</translation>
+    </message>
+    <message>
+        <source>Cancel repeating task</source>
+        <translation>Wiederholte Aufgabe abbrechen</translation>
+    </message>
+    <message>
+        <source>Change layout</source>
+        <translation>Layout ändern</translation>
+    </message>
+    <message>
+        <source>Change widget property</source>
+        <translation>Widget-Eigenschaft ändern</translation>
+    </message>
+    <message>
+        <source>Clear bubbles</source>
+        <translation>Sprechblasen entfernen</translation>
+    </message>
+    <message>
+        <source>Click</source>
+        <translation>Klicken</translation>
+    </message>
+    <message>
+        <source>Close bubble or tour</source>
+        <translation>Sprechblase oder Tour schließen</translation>
+    </message>
+    <message>
+        <source>Color picker</source>
+        <translation>Farbauswahl</translation>
+    </message>
+    <message>
+        <source>Colour widget</source>
+        <translation>Widget einfärben</translation>
+    </message>
+    <message>
+        <source>Current date/time</source>
+        <translation>Aktuelles Datum/Uhrzeit</translation>
+    </message>
+    <message>
+        <source>Edit item</source>
+        <translation>Eintrag bearbeiten</translation>
+    </message>
+    <message>
+        <source>File dialog</source>
+        <translation>Dateidialog</translation>
+    </message>
+    <message>
+        <source>Find tools</source>
+        <translation>Werkzeuge suchen</translation>
+    </message>
+    <message>
+        <source>Find widgets</source>
+        <translation>Widgets suchen</translation>
+    </message>
+    <message>
+        <source>List agents</source>
+        <translation>Agenten auflisten</translation>
+    </message>
+    <message>
+        <source>List directory</source>
+        <translation>Verzeichnis auflisten</translation>
+    </message>
+    <message>
+        <source>List guidance</source>
+        <translation>Hilfestellungen auflisten</translation>
+    </message>
+    <message>
+        <source>List menu actions</source>
+        <translation>Menüaktionen auflisten</translation>
+    </message>
+    <message>
+        <source>List repeating tasks</source>
+        <translation>Wiederholte Aufgaben auflisten</translation>
+    </message>
+    <message>
+        <source>List scripts</source>
+        <translation>Skripte auflisten</translation>
+    </message>
+    <message>
+        <source>List themes</source>
+        <translation>Designs auflisten</translation>
+    </message>
+    <message>
+        <source>List windows</source>
+        <translation>Fenster auflisten</translation>
+    </message>
+    <message>
+        <source>Message agent</source>
+        <translation>Agent benachrichtigen</translation>
+    </message>
+    <message>
+        <source>Message box</source>
+        <translation>Meldungsfenster</translation>
+    </message>
+    <message>
+        <source>Open URL</source>
+        <translation>URL öffnen</translation>
+    </message>
+    <message>
+        <source>Press key</source>
+        <translation>Taste drücken</translation>
+    </message>
+    <message>
+        <source>Read application help</source>
+        <translation>Anwendungshilfe lesen</translation>
+    </message>
+    <message>
+        <source>Read clipboard</source>
+        <translation>Zwischenablage lesen</translation>
+    </message>
+    <message>
+        <source>Read items</source>
+        <translation>Einträge lesen</translation>
+    </message>
+    <message>
+        <source>Read layout</source>
+        <translation>Layout lesen</translation>
+    </message>
+    <message>
+        <source>Read script</source>
+        <translation>Skript lesen</translation>
+    </message>
+    <message>
+        <source>Read text file</source>
+        <translation>Textdatei lesen</translation>
+    </message>
+    <message>
+        <source>Read widget</source>
+        <translation>Widget lesen</translation>
+    </message>
+    <message>
+        <source>Read widget properties</source>
+        <translation>Widget-Eigenschaften lesen</translation>
+    </message>
+    <message>
+        <source>Read widget tree</source>
+        <translation>Widget-Baum lesen</translation>
+    </message>
+    <message>
+        <source>Restore widget colours</source>
+        <translation>Widget-Farben wiederherstellen</translation>
+    </message>
+    <message>
+        <source>Run menu action</source>
+        <translation>Menüaktion ausführen</translation>
+    </message>
+    <message>
+        <source>Run script</source>
+        <translation>Skript ausführen</translation>
+    </message>
+    <message>
+        <source>Save script</source>
+        <translation>Skript speichern</translation>
+    </message>
+    <message>
+        <source>Screenshot</source>
+        <translation>Bildschirmfoto</translation>
+    </message>
+    <message>
+        <source>Script interface</source>
+        <translation>Skriptschnittstelle</translation>
+    </message>
+    <message>
+        <source>Script status</source>
+        <translation>Skriptstatus</translation>
+    </message>
+    <message>
+        <source>Search application help</source>
+        <translation>Anwendungshilfe durchsuchen</translation>
+    </message>
+    <message>
+        <source>Select item</source>
+        <translation>Eintrag auswählen</translation>
+    </message>
+    <message>
+        <source>Show guided tour</source>
+        <translation>Geführte Tour anzeigen</translation>
+    </message>
+    <message>
+        <source>Show speech bubble</source>
+        <translation>Sprechblase anzeigen</translation>
+    </message>
+    <message>
+        <source>Start repeating task</source>
+        <translation>Wiederholte Aufgabe starten</translation>
+    </message>
+    <message>
+        <source>Stop script</source>
+        <translation>Skript stoppen</translation>
+    </message>
+    <message>
+        <source>Subagent</source>
+        <translation>Unteragent</translation>
+    </message>
+    <message>
+        <source>Switch theme</source>
+        <translation>Design wechseln</translation>
+    </message>
+    <message>
+        <source>System info</source>
+        <translation>Systeminformationen</translation>
+    </message>
+    <message>
+        <source>Type text</source>
+        <translation>Text eingeben</translation>
+    </message>
+    <message>
+        <source>Undo layout change</source>
+        <translation>Layout-Änderung rückgängig machen</translation>
+    </message>
+    <message>
+        <source>Undo property change</source>
+        <translation>Eigenschaftsänderung rückgängig machen</translation>
+    </message>
+    <message>
+        <source>Wait</source>
+        <translation>Warten</translation>
+    </message>
+    <message>
+        <source>Wait for the UI</source>
+        <translation>Auf die Oberfläche warten</translation>
+    </message>
+    <message>
+        <source>Write clipboard</source>
+        <translation>Zwischenablage schreiben</translation>
+    </message>
+    <message>
+        <source>Write text file</source>
+        <translation>Textdatei schreiben</translation>
     </message>
 </context>
 </TS>

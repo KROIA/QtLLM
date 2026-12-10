@@ -556,7 +556,8 @@ tool.setName("createCircle")
 
 | Method | Description |
 |---|---|
-| `setTitle(QString)` / `title()` | Display name for settings dialogs |
+| `setTitle(QString)` / `title()` | Display name for settings dialogs (English text, as set) |
+| `displayTitle()` | `title()` translated with the loaded translations (context `QtLLM::Tool`); a title without a translation comes back unchanged. Mark your own titles with `QT_TRANSLATE_NOOP("QtLLM::Tool", "...")` and ship a translation to have them follow the language |
 | `setGroup(QString)` / `group()` | Grouping for UI lists |
 | `setStatusText(QString)` / `statusText()` | Shown in the chat status line while the tool executes (see `ChatDockWidget::setClient`) |
 | `name()` / `description()` | Getters |

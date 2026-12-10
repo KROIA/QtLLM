@@ -137,7 +137,7 @@ void AppKnowledge::syncTools()
 
     Tool searchTool;
     searchTool.setName(kSearchTool)
-        .setTitle("Search application help")
+        .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Search application help"))
         .setGroup("App knowledge")
         .setStatusText("Searching the application's help...")
         .setReadOnly(true)
@@ -152,7 +152,7 @@ void AppKnowledge::syncTools()
 
     Tool readTool;
     readTool.setName(kReadTool)
-        .setTitle("Read application help")
+        .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Read application help"))
         .setGroup("App knowledge")
         .setStatusText("Reading the application's help...")
         .setReadOnly(true)

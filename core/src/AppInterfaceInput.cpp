@@ -190,7 +190,7 @@ void AppInterface::syncInputTools()
 
         Tool clickTool;
         clickTool.setName("ui_click")
-            .setTitle("Click")
+            .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Click"))
             .setStatusText("Clicking…")
             .setDescription(
                 "Click a widget with the mouse, exactly as the user would: buttons, check boxes, "
@@ -209,7 +209,7 @@ void AppInterface::syncInputTools()
 
         Tool typeTool;
         typeTool.setName("ui_type_text")
-            .setTitle("Type text")
+            .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Type text"))
             .setStatusText("Typing…")
             .setDescription(
                 "Type text into a text field, text editor, spin box or editable combo box, key by "
@@ -228,7 +228,7 @@ void AppInterface::syncInputTools()
 
         Tool keyTool;
         keyTool.setName("ui_press_key")
-            .setTitle("Press key")
+            .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Press key"))
             .setStatusText("Pressing a key…")
             .setDescription(
                 "Press one key or key combination, e.g. Enter, Escape, Tab, Down, F5, Ctrl+S, "
@@ -247,7 +247,7 @@ void AppInterface::syncInputTools()
     if (isCapabilityEnabled(Capability::WaitForUi)) {
         Tool wait;
         wait.setName("ui_wait_for")
-            .setTitle("Wait for the UI")
+            .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Wait for the UI"))
             .setStatusText("Waiting for the application…")
             .setDescription(
                 "Wait until something in the application happened, e.g. after a click: a widget "
