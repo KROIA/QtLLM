@@ -18,6 +18,8 @@
 #include <QMutex>
 #include <QThread>
 #include <QThreadPool>
+#include <QWaitCondition>
+#include <QElapsedTimer>
 #include <algorithm>
 #include <atomic>
 
@@ -253,19 +255,26 @@ Client::~Client()
         m_lifetime->client = nullptr;
     }
     m_lifetime->shuttingDown.store(true);
-    if (!m_toolPool)
-        return;
     // Background handlers see isCancelled(); those that do not end in time
     // are left behind (setBackgroundToolShutdownTimeout). Not waited for with
     // the event loop running: a destructor - of an Agent too, whose own part
-    // is gone already - is no place to deliver events.
-    if (!m_toolPool->waitForDone(m_backgroundShutdownTimeoutMs)) {
-        qWarning() << "QtLLM: background tool handlers still running after"
-                   << m_backgroundShutdownTimeoutMs << "ms - left behind";
-        // ponytail: leaked on purpose - QThreadPool's destructor waits without
-        // a limit. The handlers keep their own copies; their results go nowhere.
-        m_toolPool->setParent(nullptr);
-        m_toolPool = nullptr;
+    // is gone already - is no place to deliver events. One time budget for
+    // both pools.
+    QElapsedTimer waited;
+    waited.start();
+    for (QThreadPool** pool : {&m_toolPool, &m_callPool}) {
+        if (!*pool)
+            continue;
+        const int left = m_backgroundShutdownTimeoutMs < 0
+                             ? -1 : qMax(0, m_backgroundShutdownTimeoutMs - int(waited.elapsed()));
+        if (!(*pool)->waitForDone(left)) {
+            qWarning() << "QtLLM: background tool handlers still running after"
+                       << m_backgroundShutdownTimeoutMs << "ms - left behind";
+            // ponytail: leaked on purpose - QThreadPool's destructor waits without
+            // a limit. The handlers keep their own copies; their results go nowhere.
+            (*pool)->setParent(nullptr);
+            *pool = nullptr;
+        }
     }
 }
 
@@ -755,9 +764,25 @@ void Client::shareToolsWith(Client* other, const QStringList& except) const
 
 void Client::registerBackgroundTool(const Tool& tool, ToolHandler handler)
 {
-    registerBackgroundTool(tool, [handler](const QJsonObject& input, const std::function<bool()>&) {
+    registerBackgroundTool(tool, BackgroundToolHandler([handler](const QJsonObject& input, const BackgroundToolContext&) {
         return handler(input);
-    });
+    }));
+}
+
+void Client::registerBackgroundTool(const Tool& tool, CancellableToolHandler handler)
+{
+    registerBackgroundTool(tool, BackgroundToolHandler([handler](const QJsonObject& input, const BackgroundToolContext& context) {
+        return handler(input, [context]() { return context.isCancelled(); });
+    }));
+}
+
+void Client::setBackgroundToolThreadCount(int threads)
+{
+    m_backgroundThreads = qMax(0, threads);
+    const int count = m_backgroundThreads > 0 ? m_backgroundThreads : QThread::idealThreadCount();
+    for (QThreadPool* pool : {m_toolPool, m_callPool})
+        if (pool)
+            pool->setMaxThreadCount(count);
 }
 
 void Client::setBackgroundToolShutdownTimeout(int ms)
@@ -765,26 +790,97 @@ void Client::setBackgroundToolShutdownTimeout(int ms)
     m_backgroundShutdownTimeoutMs = ms;
 }
 
-void Client::registerBackgroundTool(const Tool& tool, CancellableToolHandler handler)
+struct BackgroundToolContext::State
 {
-    if (!m_toolPool)
+    QSharedPointer<ClientLifetime> lifetime;
+    ToolCompletion                 done;
+};
+
+bool BackgroundToolContext::isCancelled() const
+{
+    return !d || d->lifetime->shuttingDown.load() || d->done.isFinished();
+}
+
+std::optional<QJsonValue> BackgroundToolContext::runOnClientThread(std::function<QJsonValue()> function) const
+{
+    if (!d || !function || isCancelled())
+        return std::nullopt;
+    // Shared with the posted functor, which may run after this returned.
+    struct Shared
+    {
+        QMutex         mutex;
+        QWaitCondition ran;
+        bool           isRun = false;
+        bool           abandoned = false;
+        QJsonValue     value;
+    };
+    const QSharedPointer<Shared> shared = QSharedPointer<Shared>::create();
+    {
+        const QSharedPointer<State> state = d;
+        QMutexLocker lock(&state->lifetime->mutex);
+        Client* client = state->lifetime->client;
+        if (!client)
+            return std::nullopt;
+        if (QThread::currentThread() == client->thread()) {
+            lock.unlock();
+            return function();
+        }
+        // Posted under the lock, which ~Client takes first: the client is
+        // alive here, and an event still waiting when it is destroyed is dropped.
+        QMetaObject::invokeMethod(client, [state, shared, function]() {
+            {
+                QMutexLocker l(&shared->mutex);
+                if (shared->abandoned)
+                    return;
+            }
+            BackgroundToolContext context;
+            context.d = state;
+            if (context.isCancelled() || !state->lifetime->client)
+                return;
+            const QJsonValue value = function();
+            QMutexLocker l(&shared->mutex);
+            shared->value = value;
+            shared->isRun = true;
+            shared->ran.wakeAll();
+        }, Qt::QueuedConnection);
+    }
+    QMutexLocker l(&shared->mutex);
+    while (!shared->isRun) {
+        if (isCancelled()) {
+            shared->abandoned = true;
+            return std::nullopt;
+        }
+        shared->ran.wait(&shared->mutex, 50);
+    }
+    return shared->value;
+}
+
+void Client::registerBackgroundTool(const Tool& tool, BackgroundToolHandler handler)
+{
+    if (!m_toolPool) {
         m_toolPool = new QThreadPool(this);
+        m_callPool = new QThreadPool(this);
+        setBackgroundToolThreadCount(m_backgroundThreads);
+    }
     // Guarded: shareToolsWith() may hand the tool to a client that outlives this one.
     // Both read on the thread of the client calling the tool, not on a worker.
-    const QPointer<QThreadPool> pool = m_toolPool;
+    const QPointer<QThreadPool> turnPool = m_toolPool;
+    const QPointer<QThreadPool> callPool = m_callPool;
     const QSharedPointer<ClientLifetime> lifetime = m_lifetime;
-    registerAsyncTool(tool, [pool, lifetime, handler](const QJsonObject& input, ToolCompletion done) {
+    registerAsyncTool(tool, [turnPool, callPool, lifetime, handler](const QJsonObject& input, ToolCompletion done) {
+        const QPointer<QThreadPool>& pool = done.d && done.d->turnCall ? turnPool : callPool;
         if (!pool || lifetime->shuttingDown.load()) {
             done.finish(toolError(QStringLiteral("the tool is no longer available")));
             return;
         }
         pool->start([handler, input, done, lifetime]() {
-            const std::function<bool()> isCancelled = [done, lifetime]() {
-                return lifetime->shuttingDown.load() || done.isFinished();
-            };
+            BackgroundToolContext context;
+            context.d = QSharedPointer<BackgroundToolContext::State>::create();
+            context.d->lifetime = lifetime;
+            context.d->done = done;
             QJsonObject result;
             try {
-                result = handler(input, isCancelled);
+                result = handler(input, context);
             } catch (const std::exception& e) {
                 result = toolError(QString("Internal error: %1").arg(e.what()));
             } catch (...) {

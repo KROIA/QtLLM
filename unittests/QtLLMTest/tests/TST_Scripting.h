@@ -36,6 +36,10 @@ public:
         : Test("TST_Scripting")
     {
         ADD_TEST(TST_Scripting::testToolsFollowTheSwitches);
+        ADD_TEST(TST_Scripting::testBackgroundToolThreadCount);
+        ADD_TEST(TST_Scripting::testRunOnClientThread);
+        ADD_TEST(TST_Scripting::testRunOnClientThreadCancelled);
+        ADD_TEST(TST_Scripting::testRunOnClientThreadDoesNotHoldDestructor);
         ADD_TEST(TST_Scripting::testLoopOverObjects);
         ADD_TEST(TST_Scripting::testSyntaxErrorHasTheLine);
         ADD_TEST(TST_Scripting::testUnknownMethodIsRejectedBeforeRunning);
@@ -1302,6 +1306,126 @@ private:
         // Its result, delivered after the client is gone, goes nowhere.
         TEST_ASSERT(spin([&]() { return stubbornEnded->load(); }, 5000));
         spin([]() { return false; }, 100);
+    }
+
+    // QL-53: the thread count applies; one thread runs calls one after the other.
+    TEST_FUNCTION(testBackgroundToolThreadCount)
+    {
+        TEST_START;
+
+        FakeApi api;
+        QtLLM::Client client("key", api.url());
+        TEST_COMPARE(client.backgroundToolThreadCount(), 0);
+        client.setBackgroundToolThreadCount(1);
+        TEST_COMPARE(client.backgroundToolThreadCount(), 1);
+        QtLLM::Tool tool;
+        tool.setName("count").setDescription("Counts its concurrent runs.");
+        std::atomic<int> running{0};
+        std::atomic<int> maxRunning{0};
+        client.registerBackgroundTool(tool, [&](const QJsonObject&) {
+            const int now = ++running;
+            if (now > maxRunning)
+                maxRunning = now;
+            QThread::msleep(50);
+            --running;
+            return QtLLM::toolOk();
+        });
+        int answered = 0;
+        for (int i = 0; i < 3; ++i)
+            client.callTool("count", QJsonObject(), [&](const QJsonObject&) { ++answered; });
+        TEST_ASSERT(spin([&]() { return answered == 3; }, 5000));
+        TEST_COMPARE(maxRunning.load(), 1);
+
+        client.setBackgroundToolThreadCount(0);   // pools exist already: back to Qt's default
+        TEST_COMPARE(client.backgroundToolThreadCount(), 0);
+    }
+
+    // QL-53: the function runs on the client's thread and its value comes back.
+    TEST_FUNCTION(testRunOnClientThread)
+    {
+        TEST_START;
+
+        FakeApi api;
+        QtLLM::Client client("key", api.url());
+        QtLLM::Tool tool;
+        tool.setName("gui").setDescription("Asks the client thread.");
+        QThread* const guiThread = QThread::currentThread();
+        std::atomic<bool> onGui{false};
+        std::atomic<bool> handlerOnWorker{false};
+        client.registerBackgroundTool(tool, [&](const QJsonObject&, const QtLLM::BackgroundToolContext& context) {
+            handlerOnWorker = QThread::currentThread() != guiThread;
+            const auto value = context.runOnClientThread([&]() {
+                onGui = (QThread::currentThread() == guiThread);
+                return QJsonValue(42);
+            });
+            return value ? QtLLM::toolOk({{"value", *value}}) : QtLLM::toolError("nullopt");
+        });
+        QJsonObject result;
+        bool done = false;
+        client.callTool("gui", QJsonObject(), [&](const QJsonObject& r) { result = r; done = true; });
+        TEST_ASSERT(spin([&]() { return done; }, 5000));
+        TEST_ASSERT(handlerOnWorker.load());
+        TEST_ASSERT(onGui.load());
+        TEST_COMPARE(result["value"].toInt(), 42);
+    }
+
+    // QL-53: a call that is cancelled (isCancelled option) gets nullopt, and
+    // the function is skipped when it had not run yet.
+    TEST_FUNCTION(testRunOnClientThreadCancelled)
+    {
+        TEST_START;
+
+        FakeApi api;
+        QtLLM::Client client("key", api.url());
+        QtLLM::Tool tool;
+        tool.setName("gui").setDescription("Asks the client thread.");
+        std::atomic<bool> started{false};
+        std::atomic<bool> gotNullopt{false};
+        std::atomic<bool> functionRan{false};
+        std::atomic<bool> cancelNow{false};
+        client.registerBackgroundTool(tool, [&](const QJsonObject&, const QtLLM::BackgroundToolContext& context) {
+            started = true;
+            while (!context.isCancelled())
+                QThread::msleep(5);
+            gotNullopt = !context.runOnClientThread([&]() { functionRan = true; return QJsonValue(1); }).has_value();
+            return QtLLM::toolOk();
+        });
+        QtLLM::ToolCallOptions options;
+        options.isCancelled = [&]() { return cancelNow.load(); };
+        bool done = false;
+        client.callTool("gui", QJsonObject(), [&](const QJsonObject&) { done = true; }, options);
+        TEST_ASSERT(spin([&]() { return started.load(); }, 5000));
+        cancelNow = true;
+        TEST_ASSERT(spin([&]() { return done; }, 5000));
+        TEST_ASSERT(spin([&]() { return gotNullopt.load(); }, 5000));
+        TEST_ASSERT(!functionRan.load());
+    }
+
+    // QL-53: a handler waiting in runOnClientThread does not hold ~Client.
+    TEST_FUNCTION(testRunOnClientThreadDoesNotHoldDestructor)
+    {
+        TEST_START;
+
+        FakeApi api;
+        auto* client = new QtLLM::Client("key", api.url());
+        QtLLM::Tool tool;
+        tool.setName("gui").setDescription("Asks the client thread.");
+        auto entered = QSharedPointer<std::atomic<bool>>::create(false);
+        auto result = QSharedPointer<std::atomic<int>>::create(-1);   // 1 = value, 0 = nullopt
+        client->registerBackgroundTool(tool, [entered, result](const QJsonObject&, const QtLLM::BackgroundToolContext& context) {
+            entered->store(true);
+            // The client thread is busy in ~Client and never runs the posted function.
+            const auto value = context.runOnClientThread([]() { return QJsonValue(1); });
+            result->store(value ? 1 : 0);
+            return QtLLM::toolOk();
+        });
+        client->callTool("gui", QJsonObject(), [](const QJsonObject&) {});
+        TEST_ASSERT(spin([&]() { return entered->load(); }, 5000));
+        QElapsedTimer timer;
+        timer.start();
+        delete client;
+        TEST_ASSERT(timer.elapsed() < 1500);   // shutdown timeout is 3000 ms
+        TEST_ASSERT(spin([&]() { return result->load() == 0; }, 5000));
     }
 
     // QL-14: abandon() ends every run at once; the destructor's wait is bounded.

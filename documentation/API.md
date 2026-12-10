@@ -1073,6 +1073,13 @@ client.registerBackgroundTool(tool, [](const QJsonObject& input, const std::func
     }
     return QtLLM::toolOk();
 });
+client.registerBackgroundTool(tool, [](const QJsonObject& input, const QtLLM::BackgroundToolContext& context) {
+    // Needs the GUI thread: ask for it, never wait for it yourself.
+    const auto value = context.runOnClientThread([]() { return QJsonValue(currentSelection()); });
+    if (!value)                     // cancelled, timed out, or the client is going away
+        return QtLLM::toolError("cancelled");
+    return QtLLM::toolOk({{"selection", *value}});
+});
 ```
 
 | | |
@@ -1082,7 +1089,9 @@ client.registerBackgroundTool(tool, [](const QJsonObject& input, const std::func
 | `ToolCompletion::isFinished()` | True once answered, timed out or dropped |
 | `ToolCompletion::onCancelled(callback)` | Runs once, on the client's thread, when the call is dropped before `finish()`: the turn it belongs to was cancelled (`cancelRequest()`, `setProvider()`), it timed out, the Claude Code CLI closed its connection while the call was pending, or the client is being destroyed. A tool showing UI closes it here. Calls made with `callTool()` are not dropped by `cancelRequest()`. Registered after the drop: runs at once |
 | `registerBackgroundTool(tool, CancellableToolHandler)` | The handler also gets `isCancelled()`: true once the call timed out or the client is being destroyed |
-| `setBackgroundToolShutdownTimeout(ms)` / `backgroundToolShutdownTimeout()` | Background handlers run on a thread pool of the client's own. The destructor sets `isCancelled()` and waits this long for them (default 3000 ms; negative = as long as it takes); a handler still running then is left to finish on its own, its result discarded. The GUI thread is blocked meanwhile: a handler must honour `isCancelled()` and must not wait for the GUI thread (`BlockingQueuedConnection`, a reply from a widget), or it holds the destructor for the whole timeout |
+| `registerBackgroundTool(tool, BackgroundToolHandler)` | The handler gets a `BackgroundToolContext` (copyable): `isCancelled()`, and `runOnClientThread(function)`, which runs `function` on the client's thread, blocks the worker until it ran and returns its `QJsonValue`. `std::nullopt` when the call is cancelled, dropped or timed out, or the client is destroyed meanwhile (`function` then did not run, or its value is discarded). The wait polls `isCancelled()`, so it never holds the destructor. Called on the client's own thread it runs `function` at once. A handler that needs the GUI thread must use this instead of waiting for it itself |
+| `setBackgroundToolThreadCount(n)` / `backgroundToolThreadCount()` | Threads of each background pool; 0 (default) = Qt's ideal thread count. Applies to existing and later pools. There are two pools: one for calls by the model's turns, one for calls made with `callTool()` (scripts, the application), so a script flooding slow tools does not block the chat's calls |
+| `setBackgroundToolShutdownTimeout(ms)` / `backgroundToolShutdownTimeout()` | Background handlers run on thread pools of the client's own. The destructor sets `isCancelled()` and waits this long for them (one budget for both pools) (default 3000 ms; negative = as long as it takes); a handler still running then is left to finish on its own, its result discarded. The GUI thread is blocked meanwhile: a handler must honour `isCancelled()` and must not wait for the GUI thread (`BlockingQueuedConnection`, a reply from a widget), or it holds the destructor for the whole timeout |
 | `Tool::setTimeoutMs(int)` | Default 5 minutes; a tool that has not answered is reported to the model as timed out |
 
 The turn waits for every call of a round and sends the results in the order of the calls. A result that arrives after `cancelRequest()` is ignored.

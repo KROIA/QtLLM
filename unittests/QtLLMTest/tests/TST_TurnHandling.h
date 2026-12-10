@@ -55,6 +55,7 @@ public:
         ADD_TEST(TST_TurnHandling::testAsyncResultsKeepCallOrder);
         ADD_TEST(TST_TurnHandling::testAsyncToolTimesOut);
         ADD_TEST(TST_TurnHandling::testBackgroundToolRunsOffTheGuiThread);
+        ADD_TEST(TST_TurnHandling::testBackgroundPoolsAreSeparate);
         ADD_TEST(TST_TurnHandling::testCancelWhileAsyncToolIsPending);
         ADD_TEST(TST_TurnHandling::testWaitToolPausesTheTurn);
         ADD_TEST(TST_TurnHandling::testSubagentToolDelegatesAndCleansUp);
@@ -958,6 +959,39 @@ private:
         TEST_ASSERT(ranElsewhere.load());
         TEST_ASSERT(completedOn == guiThread);          // the result came back to the GUI thread
         TEST_ASSERT(api.messageBodies.value(1).contains("\\\"answer\\\":42"));
+    }
+
+    // QL-53: a busy pool of callTool() calls does not hold up a turn's call.
+    TEST_FUNCTION(testBackgroundPoolsAreSeparate)
+    {
+        TEST_START;
+
+        FakeApi api;
+        api.replies.enqueue(FakeApi::toolUseReply("crunch", QJsonObject()));
+        api.replies.enqueue(FakeApi::textReply("crunched"));
+
+        QtLLM::Client client("key", api.url());
+        client.setBackgroundToolThreadCount(1);
+        std::atomic<bool> blockerStarted{false};
+        std::atomic<bool> release{false};
+        QtLLM::Tool blocker;
+        blocker.setName("blocker").setDescription("holds its thread");
+        client.registerBackgroundTool(blocker, [&](const QJsonObject&, const std::function<bool()>& isCancelled) {
+            blockerStarted = true;
+            while (!release.load() && !isCancelled())
+                QThread::msleep(5);
+            return QtLLM::toolOk();
+        });
+        QtLLM::Tool crunch;
+        crunch.setName("crunch").setDescription("quick");
+        client.registerBackgroundTool(crunch, [](const QJsonObject&) { return QtLLM::toolOk(); });
+
+        client.callTool("blocker", QJsonObject(), [](const QJsonObject&) {});
+        TEST_ASSERT(spinUntil([&]() { return blockerStarted.load(); }));
+        // The only thread of the callTool() pool is taken; the turn still gets through.
+        TEST_COMPARE(runTurn(client, "go").response, QString("crunched"));
+        TEST_ASSERT(!release.load());
+        release = true;
     }
 
     // A result that arrives after the turn was cancelled belongs to nothing.

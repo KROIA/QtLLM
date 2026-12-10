@@ -17,6 +17,7 @@
 #include <QSharedPointer>
 #include <QSet>
 #include <functional>
+#include <optional>
 
 class QThreadPool;
 
@@ -110,6 +111,36 @@ using AsyncToolHandler = std::function<void(const QJsonObject& input, ToolComple
 // thread.
 using CancellableToolHandler = std::function<QJsonObject(const QJsonObject& input,
                                                          const std::function<bool()>& isCancelled)>;
+
+// Handed to a background tool's handler (Client::registerBackgroundTool):
+// the call's cancellation and a way to reach the client's thread. Copyable,
+// usable on the worker thread.
+class QT_LLM_API BackgroundToolContext
+{
+public:
+    BackgroundToolContext() = default;
+
+    // True once nobody waits for the result any more: the call timed out or
+    // was dropped, or the client is being destroyed.
+    bool isCancelled() const;
+    // Runs `function` on the client's thread and blocks the worker until it
+    // has run; returns its value. nullopt when the call is cancelled or the
+    // client goes away first - then `function` did not run, or its value is
+    // discarded. Never holds the client's destructor: the wait polls
+    // isCancelled(). Called on the client's thread itself it runs `function`
+    // at once.
+    std::optional<QJsonValue> runOnClientThread(std::function<QJsonValue()> function) const;
+
+private:
+    friend class Client;
+    struct State;
+    QSharedPointer<State> d;
+};
+
+// A background tool's handler that also gets the BackgroundToolContext.
+// Called on the worker thread.
+using BackgroundToolHandler = std::function<QJsonObject(const QJsonObject& input,
+                                                        const BackgroundToolContext& context)>;
 
 // Sees every tool result before the model does, and returns what the model
 // gets instead - to redact secrets, personal data, paths. See
@@ -268,13 +299,22 @@ public:
 
     // Register a tool whose (ordinary, blocking) handler runs on a worker
     // thread, for work that takes a while: computation, file processing. The
-    // handler must not touch widgets. The threads are the client's own pool;
-    // the second form gets isCancelled() to check now and then. A handler
-    // must not wait for the GUI thread (BlockingQueuedConnection, a reply from
-    // a widget): while ~Client waits for the handlers, that thread waits too,
-    // so such a handler holds the destructor for the whole shutdown timeout.
+    // handler must not touch widgets. The threads are the client's own: one
+    // pool for calls by the model's turns, one for calls made with callTool()
+    // (scripts, the application), so a flood of the latter does not hold up
+    // the chat. The second form gets isCancelled() to check now and then; the
+    // third a context with isCancelled() and runOnClientThread(). A handler
+    // must not wait for the GUI thread itself (BlockingQueuedConnection, a
+    // reply from a widget) - use runOnClientThread(): while ~Client waits for
+    // the handlers, that thread waits too, so such a handler holds the
+    // destructor for the whole shutdown timeout.
     void registerBackgroundTool(const Tool& tool, ToolHandler handler);
     void registerBackgroundTool(const Tool& tool, CancellableToolHandler handler);
+    void registerBackgroundTool(const Tool& tool, BackgroundToolHandler handler);
+    // Threads of each of the two pools; 0 = Qt's default (ideal thread
+    // count). Applies to pools that exist and to those made later.
+    void setBackgroundToolThreadCount(int threads);
+    int  backgroundToolThreadCount() const { return m_backgroundThreads; }
     // How long the destructor waits for background tool handlers still
     // running, after telling them isCancelled(). A handler still going after
     // that is left to finish on its own; its result goes nowhere. Default
@@ -682,7 +722,9 @@ private:
     // ponytail: never pruned - a few bytes per abandoned call (rare).
     QSet<quint64>                 m_abandonedCallIds;
     ToolResultFilter              m_toolResultFilter;
-    QThreadPool*                  m_toolPool = nullptr;        // background tools; made on first use
+    QThreadPool*                  m_toolPool = nullptr;        // background tools of model turns; made on first use
+    QThreadPool*                  m_callPool = nullptr;        // background tools called by callTool(); made with m_toolPool
+    int                           m_backgroundThreads = 0;     // 0 = Qt's default
     // Shared with completions and background handlers, which may outlive the
     // client; ~Client clears it under its lock.
     QSharedPointer<ClientLifetime> m_lifetime;
