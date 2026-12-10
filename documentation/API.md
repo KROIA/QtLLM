@@ -123,6 +123,7 @@ explicit Client(Provider provider,
 | `countInTurn` | `true` | Count against `setMaxToolCallsPerTurn()` |
 | `capResult` | `true` | Apply `setMaxToolResultChars()` |
 | `askConsent` | `true` | Ask the consent handler |
+| `isCancelled` | empty | `std::function<bool()>` polled (about every 100 ms) while an async or background tool call is pending, and once before it starts. When it returns `true` the call is dropped like a cancelled turn: `ToolCompletion::onCancelled()` runs, `isFinished()` turns true, and the callback gets an error result `"cancelled"`. Sync tools ignore it. `Scripting` sets it so a stopped run drops the tool call it waits on |
 
 Handlers are called synchronously on the Qt event loop thread — this is guaranteed, so a handler may open a modal dialog or spin a local event loop. The return value is sent back to the LLM as the tool result; `{"status":"error", ...}` results are marked `is_error`. A handler that throws is caught by the protocol layer and converted to an error result (see [ToolUse.md](ToolUse.md)).
 

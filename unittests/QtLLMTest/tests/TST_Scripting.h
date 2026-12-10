@@ -1151,6 +1151,87 @@ private:
         TEST_ASSERT(held.isCancelled());
     }
 
+    // QL-52: ToolCallOptions::isCancelled drops a pending async call.
+    TEST_FUNCTION(testCallToolIsCancelledOption)
+    {
+        TEST_START;
+
+        FakeApi api;
+        QtLLM::Client client("key", api.url());
+        QtLLM::Tool hang;
+        hang.setName("hang").setDescription("Never finishes.");
+        int cancelledCount = 0;
+        int handlerCalls = 0;
+        client.registerAsyncTool(hang, [&](const QJsonObject&, QtLLM::ToolCompletion done) {
+            ++handlerCalls;
+            done.onCancelled([&]() { ++cancelledCount; });
+        });
+
+        bool flag = false;
+        QtLLM::ToolCallOptions options;
+        options.isCancelled = [&]() { return flag; };
+        int replies = 0;
+        QJsonObject result;
+        client.callTool("hang", QJsonObject(), [&](const QJsonObject& r) { result = r; ++replies; }, options);
+        TEST_ASSERT(spin([&]() { return handlerCalls == 1; }));
+        TEST_COMPARE(cancelledCount, 0);
+        flag = true;
+        TEST_ASSERT(spin([&]() { return replies == 1; }, 1000));
+        TEST_COMPARE(cancelledCount, 1);
+        TEST_COMPARE(result["status"].toString(), QString("error"));
+        spin([]() { return false; }, 300);
+        TEST_COMPARE(replies, 1);
+        TEST_COMPARE(cancelledCount, 1);
+
+        // Already cancelled: the handler is not called.
+        client.callTool("hang", QJsonObject(), [&](const QJsonObject& r) { result = r; ++replies; }, options);
+        TEST_COMPARE(replies, 2);
+        TEST_COMPARE(handlerCalls, 1);
+    }
+
+    // QL-52: stopping a run drops the exposed tool call it waits on.
+    TEST_FUNCTION(testStoppedRunDropsToolCall)
+    {
+        TEST_START;
+
+        FakeApi api;
+        QtLLM::Client client("key", api.url());
+        QtLLM::Tool hang;
+        hang.setName("hang").setDescription("Never finishes.").setGroup("Hang");
+        std::atomic<bool> started{false};
+        std::atomic<int> cancelledCount{0};
+        client.registerAsyncTool(hang, [&](const QJsonObject&, QtLLM::ToolCompletion done) {
+            started = true;
+            done.onCancelled([&]() { ++cancelledCount; });
+        });
+        QtLLM::Tool loop;
+        loop.setName("loop").setDescription("Loops until cancelled.").setGroup("Hang");
+        std::atomic<bool> loopStarted{false};
+        std::atomic<bool> loopEnded{false};
+        client.registerBackgroundTool(loop, [&](const QJsonObject&, const std::function<bool()>& isCancelled) {
+            loopStarted = true;
+            while (!isCancelled())
+                QThread::msleep(5);
+            loopEnded = true;
+            return QtLLM::toolOk();
+        });
+
+        QtLLM::Scripting scripting(&client);
+        scripting.exposeToolGroup("Hang");
+
+        bool done = false;
+        auto id = scripting.run("tools.hang({});", Options(), [&](const QJsonObject&) { done = true; });
+        TEST_ASSERT(spin([&]() { return started.load(); }));
+        scripting.stop(id);
+        TEST_ASSERT(spin([&]() { return cancelledCount.load() == 1 && done; }, 2000));
+
+        done = false;
+        id = scripting.run("tools.loop({});", Options(), [&](const QJsonObject&) { done = true; });
+        TEST_ASSERT(spin([&]() { return loopStarted.load(); }));
+        scripting.stop(id);
+        TEST_ASSERT(spin([&]() { return loopEnded.load() && done; }, 2000));
+    }
+
     // QL-14: a variable named log hides the built-in; __log still reaches it,
     // and the model is told so.
     TEST_FUNCTION(testLogUnderReservedName)

@@ -61,6 +61,13 @@ struct ToolCallOptions
     bool countInTurn = true;   // counts against setMaxToolCallsPerTurn()
     bool capResult   = true;   // setMaxToolResultChars() applies
     bool askConsent  = true;   // the consent handler is asked
+    // Empty = never. Polled (about every 100 ms, on the client's thread) while
+    // an asynchronous or background tool call is pending: once it returns
+    // true the call is dropped like a cancelled turn (ToolCompletion::onCancelled()
+    // runs, isFinished() turns true) and the caller gets an error result
+    // "cancelled". Checked once before the handler starts, too. Synchronous
+    // tools return at once and ignore it.
+    std::function<bool()> isCancelled;
 };
 
 // Handed to an asynchronous tool handler: how it reports back. Copyable, and

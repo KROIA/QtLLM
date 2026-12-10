@@ -275,6 +275,7 @@ void Scripting::syncExposedTools()
             options.countInTurn = false;
             options.capResult = false;
             options.askConsent = !self->m_consentAsked.contains(toolName);
+            options.isCancelled = [done]() { return done.isCancelled(); };
             self->m_consentAsked.insert(toolName);
             self->m_client->callTool(toolName, args, [self, done, toolName, run](const QJsonObject& toolResult) {
                 QJsonObject result = toolResult;

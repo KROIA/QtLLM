@@ -1241,8 +1241,9 @@ ToolCallHandler Client::wrapHandler(const QString& toolName, const RegisteredToo
     const int toolLimit = options.capResult ? rt.tool.maxResultChars() : 0;
     const bool countInTurn = options.countInTurn;
     const bool askConsent = options.askConsent;
+    const std::function<bool()> isCancelled = options.isCancelled;
 
-    return [this, toolName, inner, asyncInner, timeoutMs, parameterSchema, toolLimit, countInTurn, askConsent, turnCall]
+    return [this, toolName, inner, asyncInner, timeoutMs, parameterSchema, toolLimit, countInTurn, askConsent, turnCall, isCancelled]
            (const QJsonObject& input, ToolResultCallback reply) {
         // Read first: the consent handler below may run an event loop in which
         // other calls start. 0 for every provider but Claude Code.
@@ -1318,6 +1319,11 @@ ToolCallHandler Client::wrapHandler(const QString& toolName, const RegisteredToo
             return;
         }
 
+        if (isCancelled && isCancelled()) {
+            done(toolError(QStringLiteral("cancelled")));
+            return;
+        }
+
         // Asynchronous: the handler returns now and reports through the
         // completion - or the timeout reports for it.
         ToolCompletion completion;
@@ -1338,6 +1344,25 @@ ToolCallHandler Client::wrapHandler(const QString& toolName, const RegisteredToo
                 state->deliver(toolError(QStringLiteral(
                     "The tool did not answer within %1 seconds.").arg(timeoutMs / 1000)));
         });
+        if (isCancelled) {
+            // ponytail: ScriptHost's ScriptCompletion has only a polling
+            // isCancelled(); a callback there would remove this timer.
+            auto* timer = new QTimer(this);
+            timer->setInterval(100);
+            connect(timer, &QTimer::timeout, timer, [timer, pending, isCancelled]() {
+                const QSharedPointer<ToolCompletion::State> state = pending.toStrongRef();
+                if (!state || state->finished.load()) {
+                    timer->deleteLater();
+                    return;
+                }
+                if (!isCancelled())
+                    return;
+                timer->deleteLater();
+                if (state->drop())
+                    state->deliver(toolError(QStringLiteral("cancelled")));
+            });
+            timer->start();
+        }
         asyncInner(args, completion);
     };
 }
