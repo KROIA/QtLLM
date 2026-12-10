@@ -159,7 +159,15 @@ public:
     void setReadOnly(bool readOnly);
     bool isReadOnly() const { return m_readOnly; }
 
+    // A declined consent of an exposed tool stops the model's run that made
+    // the call (run_script), as stop() does; its result and script_status
+    // then carry reason "consent_denied". Default false: the script goes on
+    // and sees the failed call.
+    void setStopRunOnConsentDenied(bool stopRun);
+    bool stopRunOnConsentDenied() const { return m_stopOnConsentDenied; }
+
 private:
+    void stopForConsent(RunId run);
     void syncTools();
     void syncExposedTools();
     bool isExposed(const QString& toolName, const QString& group) const;
@@ -185,6 +193,8 @@ private:
     ApiDelivery          m_apiDelivery = ApiDelivery::OnDemand;
     bool                 m_modelMaySave = true;
     bool                 m_readOnly = false;
+    bool                 m_stopOnConsentDenied = false;
+    QHash<RunId, QString> m_stopReasons;        // model runs stopped by Scripting itself
 
     // The model's runs. requestRun() does not say which run it started; the
     // one run_script waits for is m_pending until runStarted names it.

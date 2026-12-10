@@ -44,6 +44,7 @@ QJsonArray parametersToJson(const QList<ScriptLibrary::Parameter>& parameters)
 struct Scripting::PendingRun
 {
     std::function<void(RunId)> started;
+    RunId id = 0;                               // once started
 };
 
 // ------------------------------------------------------------ construction
@@ -107,7 +108,7 @@ Scripting::Scripting(Client* client, QObject* parent)
         m_live.remove(id);
         m_waited.remove(id);
         while (m_modelRuns.size() > 100)    // the engine keeps no more records
-            m_modelRuns.removeFirst();
+            m_stopReasons.remove(m_modelRuns.takeFirst());
     });
 
     if (m_client) {
@@ -260,7 +261,9 @@ void Scripting::syncExposedTools()
                 done.fail(QStringLiteral("the tool is gone"));
                 return;
             }
+            const RunId run = self->callingRun();   // only valid while the call starts
             if (self->m_consentDeclined.contains(toolName)) {
+                self->stopForConsent(run);
                 done.fail(QStringLiteral("user declined"));
                 return;
             }
@@ -273,7 +276,7 @@ void Scripting::syncExposedTools()
             options.capResult = false;
             options.askConsent = !self->m_consentAsked.contains(toolName);
             self->m_consentAsked.insert(toolName);
-            self->m_client->callTool(toolName, args, [self, done, toolName](const QJsonObject& toolResult) {
+            self->m_client->callTool(toolName, args, [self, done, toolName, run](const QJsonObject& toolResult) {
                 QJsonObject result = toolResult;
                 toolTakeImages(result);     // a script cannot look at pictures
                 if (result.value("status").toString() == QLatin1String("error")) {
@@ -281,7 +284,10 @@ void Scripting::syncExposedTools()
                     // The structured reason is what apps set; the text is what Client sends.
                     if (self && (result.value("reason").toString() == QLatin1String("consent_denied")
                                  || message == QLatin1String("user declined")))
+                    {
                         self->m_consentDeclined.insert(toolName);
+                        self->stopForConsent(run);
+                    }
                     // On the thrown Error: the script tells failures apart by e.reason / e.code.
                     QJsonObject details;
                     for (const char* key : {"reason", "code"}) {
@@ -304,6 +310,21 @@ void Scripting::syncExposedTools()
     m_syncing = wasSyncing;
     if (m_apiDelivery == ApiDelivery::InToolDescription)
         syncTools();
+}
+
+void Scripting::setStopRunOnConsentDenied(bool stopRun)
+{
+    m_stopOnConsentDenied = stopRun;
+}
+
+// A declined consent ends the model's run, with the reason on record.
+void Scripting::stopForConsent(RunId run)
+{
+    if (!m_stopOnConsentDenied || !run)
+        return;
+    if (m_live.contains(run))
+        m_stopReasons.insert(run, QStringLiteral("consent_denied"));
+    stop(run);
 }
 
 // ------------------------------------------------------------ llm.ask / llm.choose
@@ -460,6 +481,8 @@ QJsonObject Scripting::runStatus(RunId id, bool details) const
         if (!it->name.isEmpty())
             status["name"] = it->name;
         status["state"] = "finished";
+        if (m_stopReasons.contains(id))
+            status["reason"] = m_stopReasons.value(id);
         status["ended"] = it->result.value("status").toString() == QLatin1String("ok")
                               ? QStringLiteral("ok") : it->result.value("phase").toString();
         if (details)
@@ -607,7 +630,8 @@ void Scripting::syncTools()
             const bool background = input.value("background").toBool();
             const auto pending = QSharedPointer<PendingRun>::create();
             Scripting* const engine = self.data();
-            pending->started = [engine, done, background](RunId id) {
+            pending->started = [engine, done, background, pending = pending.data()](RunId id) {
+                pending->id = id;
                 engine->m_modelRuns << id;
                 engine->m_live.insert(id, LiveRun());
                 if (background)
@@ -631,7 +655,10 @@ void Scripting::syncTools()
                                  // tool call is already finished: nothing then.
                                  if (self && self->m_pending == pending)
                                      self->m_pending.clear();
-                                 done.finish(result);
+                                 QJsonObject reported = result;
+                                 if (self && self->m_stopReasons.contains(pending->id))
+                                     reported["reason"] = self->m_stopReasons.value(pending->id);
+                                 done.finish(reported);
                              },
                              [self, pending, done]() {
                                  if (done.isFinished())

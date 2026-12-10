@@ -51,6 +51,7 @@ public:
         ADD_TEST(TST_Scripting::testDryRun);
         ADD_TEST(TST_Scripting::testExposedTools);
         ADD_TEST(TST_Scripting::testExposedToolConsentDeniedReason);
+        ADD_TEST(TST_Scripting::testStopRunOnConsentDenied);
         ADD_TEST(TST_Scripting::testCallingRunInNestedEventLoop);
         ADD_TEST(TST_Scripting::testToolResultFilter);
         ADD_TEST(TST_Scripting::testCompletionIsCancelled);
@@ -893,6 +894,53 @@ private:
             "let refused = 0;\nfor (let i = 0; i < 3; i++) { try { tools.guarded(); } catch (e) { refused++; } }\nreturn refused;");
         TEST_COMPARE(result["result"].toInt(), 3);
         TEST_COMPARE(calls, 1);     // the later calls are refused without asking the tool
+    }
+
+    // With the option on, a declined consent ends the model's run and says why.
+    TEST_FUNCTION(testStopRunOnConsentDenied)
+    {
+        TEST_START;
+
+        for (const bool stopRun : {true, false}) {
+            FakeApi api;
+            api.replies.enqueue(scriptCall("try { tools.a(); } catch (e) {}\ntools.b();\nreturn 1;"));
+            api.replies.enqueue(FakeApi::textReply("Done."));
+            QtLLM::Client client("key", api.url());
+            int asked = 0;
+            client.setToolConsentHandler([&](const QString& name, const QJsonObject&) {
+                if (name == "run_script")
+                    return true;
+                ++asked;
+                return false;
+            });
+            int calls = 0;
+            for (const char* name : {"a", "b"}) {
+                QtLLM::Tool tool;
+                tool.setName(name).setDescription("Needs consent.").setGroup("App");
+                client.registerTool(tool, [&](const QJsonObject&) {
+                    ++calls;
+                    return QtLLM::toolOk();
+                });
+            }
+            QtLLM::Scripting scripting(&client);
+            scripting.exposeToolGroup("App");
+            TEST_ASSERT(!scripting.stopRunOnConsentDenied());
+            scripting.setStopRunOnConsentDenied(stopRun);
+            TEST_COMPARE(scripting.stopRunOnConsentDenied(), stopRun);
+
+            const Outcome outcome = turn(client, "Run it.");
+            TEST_COMPARE(outcome.toolResults.size(), 1);
+            TEST_COMPARE(calls, 0);
+            if (stopRun) {
+                TEST_COMPARE(asked, 1);     // b was never reached
+                TEST_COMPARE(outcome.toolResults[0]["reason"].toString(), QString("consent_denied"));
+                TEST_ASSERT(outcome.toolResults[0]["status"].toString() != QString("ok"));
+            } else {
+                TEST_COMPARE(asked, 2);     // the script went on to b, which was declined too
+                TEST_COMPARE(outcome.toolResults[0]["status"].toString(), QString("error"));
+                TEST_ASSERT(!outcome.toolResults[0].contains("reason"));
+            }
+        }
     }
 
     // A handler waiting in a nested event loop: what that loop runs is not
