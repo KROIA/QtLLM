@@ -32,6 +32,7 @@ public:
         ADD_TEST(TST_CancelKeepsTurn::testClaudeAsyncTool);
         ADD_TEST(TST_CancelKeepsTurn::testClaudeRollbackOptOut);
         ADD_TEST(TST_CancelKeepsTurn::testClaudeQueuedPromptIsDropped);
+        ADD_TEST(TST_CancelKeepsTurn::testClaudeQueuedToolMessageKeepsPrompt);
         ADD_TEST(TST_CancelKeepsTurn::testOpenAiStream);
         ADD_TEST(TST_CancelKeepsTurn::testOpenAiSyncTool);
         ADD_TEST(TST_CancelKeepsTurn::testOpenAiAsyncTool);
@@ -314,6 +315,26 @@ private:
         // Tidying the conversation up does not mistake the marker for a prompt.
         TEST_COMPARE(client.removeLastExchange(), QString("first"));
         TEST_ASSERT(messages(client).isEmpty());
+    }
+
+    // QL-60: a queued tool-completion turn has no history entry, so it must
+    // not cost the cancelled turn its prompt.
+    TEST_FUNCTION(testClaudeQueuedToolMessageKeepsPrompt)
+    {
+        TEST_START;
+        FakeApi api;
+        api.silent = true;
+        QtLLM::Client client("key", api.url());
+        QtLLM::Tool tool;
+        tool.setName("job").setDescription("job");
+        client.registerTool(tool, [](const QJsonObject&) { return QtLLM::toolOk({}); });
+        client.sendPrompt("A");
+        client.sendToolMessage("job", QJsonObject{{"done", true}});
+        TEST_ASSERT(spinUntil([&]() { return api.messageRequests == 1; }));
+        client.cancelRequest();
+
+        TEST_COMPARE(client.conversationHistory().size(), 1);
+        TEST_COMPARE(client.conversationHistory()[0].toObject()["content"].toString(), QString("A"));
     }
 
     // ------------------------------------------------------------- OpenAI

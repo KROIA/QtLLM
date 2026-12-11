@@ -756,6 +756,7 @@ private:
     ContextPolicy                 m_contextPolicy;
     bool                          m_compacting = false;
     int                           m_turnsInFlight = 0;          // prompts sent, not yet answered
+    QList<bool>                   m_turnAddedHistory;           // per turn in flight, oldest first: false for sendToolMessage turns
     bool                          m_busy = false;
     bool                          m_available = false;
     bool                          m_modelsFetchFailed = false;   // set between modelsFetchFailed() and modelsFetched()

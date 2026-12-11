@@ -458,6 +458,8 @@ void Client::onProtocolResponseReady(const QString& text)
     m_turnText.clear();
     setAvailable(true);
     --m_turnsInFlight;
+    if (!m_turnAddedHistory.isEmpty())
+        m_turnAddedHistory.removeFirst();
     updateBusy();
     QJsonObject msg;
     msg["role"]    = "assistant";
@@ -508,6 +510,8 @@ void Client::onProtocolError(const QString& errorMessage)
     if (m_turnsInFlight == 0)
         return;   // a turn that was cancelled
     --m_turnsInFlight;
+    if (!m_turnAddedHistory.isEmpty())
+        m_turnAddedHistory.removeFirst();
     updateBusy();
 
     // The turn that triggered this error never got an assistant reply - drop
@@ -661,6 +665,7 @@ void Client::setProvider(Provider provider, const QString& url, const QString& a
     syncToolsToProtocol();
     m_compacting = false;
     m_turnsInFlight = 0;
+    m_turnAddedHistory.clear();
     updateBusy();
     setAvailable(false);
     m_messagesAfterCompaction = 0;
@@ -1563,6 +1568,7 @@ void Client::sendPrompt(const QString& userMessage, const QList<QImage>& promptI
     m_toolCallsThisTurn = 0;
     m_limitSignalEmitted = false;
     ++m_turnsInFlight;
+    m_turnAddedHistory.append(true);
     updateBusy();
     if (m_compacting)
         m_promptsDuringCompaction.append(userMessage);   // re-attached once the summary is in
@@ -1653,6 +1659,7 @@ void Client::sendToolMessage(const QString& toolName, const QJsonObject& input)
     m_toolCallsThisTurn = 0;
     m_limitSignalEmitted = false;
     ++m_turnsInFlight;
+    m_turnAddedHistory.append(false);
     updateBusy();
     m_protocol->beginTurn(notification);
 }
@@ -1661,11 +1668,13 @@ void Client::cancelRequest()
 {
     // A compaction has no turn worth keeping.
     const bool keep = !m_rollbackCancelledTurns && !m_compacting;
-    const int queued = m_turnsInFlight - 1;
+    // Only queued prompts have a history entry; tool-completion turns add none.
+    const int queued = m_turnAddedHistory.mid(1).count(true);
     if (!m_protocol->cancelTurn(keep))
         return;
     dropPendingAsyncCalls(true);
     m_turnsInFlight = 0;
+    m_turnAddedHistory.clear();
     updateBusy();
     if (m_compacting) {
         m_compacting = false;
@@ -1678,8 +1687,6 @@ void Client::cancelRequest()
     };
     if (keep) {
         // Prompts that were queued behind the turn never reached the model.
-        // ponytail: counts turns, so a tool-completion turn (no history entry)
-        // in the queue makes it drop one prompt too many.
         for (int i = 0; i < queued; ++i)
             dropLastUser();
         if (!m_turnText.isEmpty())
@@ -1698,6 +1705,7 @@ void Client::clearConversation()
     // history that is being emptied here.
     cancelRequest();
     m_turnsInFlight = 0;
+    m_turnAddedHistory.clear();
     updateBusy();
     m_messagesAfterCompaction = 0;
     m_history = QJsonArray();
