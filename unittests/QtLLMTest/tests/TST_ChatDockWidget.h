@@ -153,6 +153,9 @@ private:
             p.setColor(QPalette::ButtonText, on);
             p.setColor(QPalette::Disabled, QPalette::ButtonText, off);
             QApplication::setPalette(p);
+            // Qt 6 posts ApplicationPaletteChange to top-level widgets without a
+            // native window (this unshown dock); Qt 5 sent it synchronously.
+            QCoreApplication::sendPostedEvents();
         };
 
         apply(light, lightDis);
