@@ -81,7 +81,7 @@ public:
     // Tool rounds one turn may run; then the turn ends with a note in the
     // text and toolIterationLimitReached(). At least 1. Providers that do not
     // run the tool loop themselves (Claude Code) ignore it.
-    static constexpr int kDefaultMaxToolIterations = 25;
+    static constexpr int kDefaultMaxToolIterations = 100;
     void setMaxToolIterations(int iterations) { m_maxToolIterations = iterations < 1 ? 1 : iterations; }
     int maxToolIterations() const { return m_maxToolIterations; }
 

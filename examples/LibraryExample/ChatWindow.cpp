@@ -33,6 +33,11 @@ static const char* kModelKey = "llm/model";
 static const char* kToolsKey = "llm/userToolSettings";
 // SettingsDialog::Provider as int. Keys are not saved: they stay in RAM.
 static const char* kProviderKey = "llm/provider";
+// The providers' URLs (not secret, unlike the keys).
+static const char* kClaudeUrlKey  = "llm/url/claude";
+static const char* kOllamaUrlKey  = "llm/url/ollama";
+static const char* kFoundryUrlKey = "llm/url/foundry";
+static const char* kOpenAiUrlKey  = "llm/url/openai";
 
 static const char* kDefaultSystemPrompt =
     "You are a old grumpy assistant embedded in a Qt desktop application."
@@ -73,6 +78,12 @@ ChatWindow::ChatWindow(const QString& apiKey,
     // Foundry only when main() found its endpoint in the environment.
     using P = QtLLM::SettingsDialog::Provider;
     m_settingsProvider = static_cast<P>(QSettings().value(kProviderKey, int(P::ClaudeSubscription)).toInt());
+    QSettings settings;
+    m_savedClaudeEndpointUrl = settings.value(kClaudeUrlKey, m_savedClaudeEndpointUrl).toString();
+    m_savedOllamaUrl         = settings.value(kOllamaUrlKey, m_savedOllamaUrl).toString();
+    if (m_savedFoundryUrl.isEmpty())   // an endpoint from the environment wins
+        m_savedFoundryUrl = settings.value(kFoundryUrlKey).toString();
+    m_savedOpenAiUrl         = settings.value(kOpenAiUrlKey, m_savedOpenAiUrl).toString();
     if (m_settingsProvider == P::Foundry && m_savedFoundryUrl.isEmpty())
         m_settingsProvider = P::ClaudeSubscription;
     applyProviderCredentials();
@@ -1139,7 +1150,12 @@ void ChatWindow::openSettings()
         m_savedOpenAiUrl         = dlg->openAiUrl();
         m_savedOpenAiKey         = dlg->openAiApiKey();
         m_settingsProvider       = dlg->provider();
-        QSettings().setValue(kProviderKey, int(m_settingsProvider));
+        QSettings settings;
+        settings.setValue(kProviderKey, int(m_settingsProvider));
+        settings.setValue(kClaudeUrlKey, m_savedClaudeEndpointUrl);
+        settings.setValue(kOllamaUrlKey, m_savedOllamaUrl);
+        settings.setValue(kFoundryUrlKey, m_savedFoundryUrl);
+        settings.setValue(kOpenAiUrlKey, m_savedOpenAiUrl);
         applyProviderCredentials();
 
         // One call covers provider switch, credentials, model and system
