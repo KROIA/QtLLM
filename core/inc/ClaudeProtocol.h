@@ -184,7 +184,6 @@ private:
     QSharedPointer<ToolRound> m_currentRound;   // the round whose calls are still running
 
     // Tool-use loop guard
-    static constexpr int kMaxToolIterations = 25;
     int    m_turnToolIterations = 0;
 
     // Transient API failures (overloaded / rate limit / 5xx) are retried with

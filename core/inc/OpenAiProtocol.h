@@ -138,7 +138,6 @@ private:
     QSharedPointer<ToolRound> m_currentRound;   // the round whose calls are still running
     int                 m_turnGeneration = 0;   // bumped whenever a turn ends
 
-    static constexpr int kMaxToolIterations = 25;
     int                 m_turnToolIterations = 0;
     static constexpr int kMaxRetries = 2;
     int                 m_retryCount = 0;

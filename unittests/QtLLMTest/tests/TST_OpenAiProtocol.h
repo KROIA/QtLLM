@@ -39,6 +39,8 @@ public:
         ADD_TEST(TST_OpenAiProtocol::testHttpErrorRollsBackHistory);
         ADD_TEST(TST_OpenAiProtocol::testCancelTurn);
         ADD_TEST(TST_OpenAiProtocol::testModelList);
+        ADD_TEST(TST_OpenAiProtocol::testToolIterationLimit);
+        ADD_TEST(TST_OpenAiProtocol::testClientKeepsLimitsAcrossSetProvider);
     }
 
 private:
@@ -703,6 +705,72 @@ private:
         protocol.fetchModels();
         TEST_ASSERT(spinUntil([&]() { return fetched; }));
         TEST_COMPARE(models.join(","), QString("m1,m2"));
+    }
+    // #31: with a limit of N the turn runs N tool rounds, then stops with the
+    // note, after toolIterationLimitReached(N).
+    TEST_FUNCTION(testToolIterationLimit)
+    {
+        TEST_START;
+
+        FakeOpenAi api;
+        for (int i = 0; i < 6; ++i)
+            api.enqueue(FakeOpenAi::completion("", QJsonArray{
+                FakeOpenAi::toolCall(QString("c%1").arg(i), "get_weather", "{\"city\":\"Rome\"}")}, "tool_calls"));
+        QtLLM::OpenAiProtocol protocol(api.baseUrl(), "");
+        TEST_COMPARE(protocol.maxToolIterations(), QtLLM::ProtocolBase::kDefaultMaxToolIterations);
+        protocol.setMaxToolIterations(3);
+        int invoked = 0;
+        protocol.setTools({weatherSchema()},
+                          {{"get_weather", [&](const QJsonObject&, QtLLM::ToolResultCallback done) {
+                                ++invoked;
+                                done(QJsonObject{{"temp", 21}});
+                            }}});
+        QList<int> limits;
+        bool limitBeforeResponse = false;
+        QObject::connect(&protocol, &QtLLM::ProtocolBase::toolIterationLimitReached, [&](int limit) { limits << limit; });
+        QObject::connect(&protocol, &QtLLM::ProtocolBase::responseReady, [&]() { limitBeforeResponse = !limits.isEmpty(); });
+
+        const Outcome outcome = ask(protocol, "weather?");
+        TEST_ASSERT(outcome.errors.isEmpty());
+        TEST_COMPARE(invoked, 3);
+        TEST_COMPARE(api.bodies.size(), 3);
+        TEST_COMPARE(limits.size(), 1);
+        TEST_COMPARE(limits.value(0), 3);
+        TEST_ASSERT(limitBeforeResponse);
+        TEST_ASSERT(outcome.response.contains("iteration limit (3)"));
+
+        protocol.setMaxToolIterations(0);
+        TEST_COMPARE(protocol.maxToolIterations(), 1);
+    }
+
+    // #31: setMaxToolIterations and setMaxTokens survive setProvider.
+    TEST_FUNCTION(testClientKeepsLimitsAcrossSetProvider)
+    {
+        TEST_START;
+
+        FakeOpenAi api;
+        api.enqueue(FakeOpenAi::completion("", QJsonArray{
+            FakeOpenAi::toolCall("c1", "get_weather", "{\"city\":\"Rome\"}")}, "tool_calls"));
+        api.enqueue(FakeOpenAi::completion("", QJsonArray{
+            FakeOpenAi::toolCall("c2", "get_weather", "{\"city\":\"Rome\"}")}, "tool_calls"));
+        QtLLM::Client client(QtLLM::Provider::OpenAI, api.baseUrl());
+        TEST_COMPARE(client.maxToolIterations(), QtLLM::ProtocolBase::kDefaultMaxToolIterations);
+        client.setMaxTokens(777);
+        client.setMaxToolIterations(1);
+        client.setProvider(QtLLM::Provider::OpenAI, api.baseUrl());
+        TEST_COMPARE(client.maxToolIterations(), 1);
+        client.registerTool("get_weather", "Weather of a city",
+                            QJsonObject{{"type", "object"}, {"properties", QJsonObject{{"city", QJsonObject{{"type", "string"}}}}}},
+                            [](const QJsonObject&) { return QJsonObject{{"temp", 21}}; });
+
+        int limit = 0;
+        QString response;
+        QObject::connect(&client, &QtLLM::Client::toolIterationLimitReached, [&](int n) { limit = n; });
+        QObject::connect(&client, &QtLLM::Client::responseReady, [&](const QString& text) { response = text; });
+        client.sendPrompt("weather?");
+        TEST_ASSERT(spinUntil([&]() { return !response.isEmpty(); }));
+        TEST_COMPARE(limit, 1);
+        TEST_COMPARE(api.body(0)["max_tokens"].toInt(), 777);
     }
 };
 

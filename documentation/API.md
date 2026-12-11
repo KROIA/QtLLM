@@ -94,7 +94,7 @@ explicit Client(Provider provider,
 | `setModel(QString)` | Model identifier. Provider-specific (e.g. `"claude-sonnet-5-5"` or `"llama3.2"`) |
 | `model()` | The model requests actually go out with. Not necessarily the one you set — a model the provider does not offer is replaced by `pickFallbackModel()` |
 | `Client::defaultModel(Provider)` | Model used until the application sets one: `claude-sonnet-5-5` (best value for tool work), `llama3.2` for Ollama, `sonnet` for the subscription, `gpt-4o-mini` for `Provider::OpenAI` (only a placeholder: a local server offers what is loaded there, and the client switches to that once the model list is in) |
-| `setMaxTokens(int)` | Maximum tokens in the response (default 16000 for Claude, 2048 for Ollama, 4096 for OpenAI-compatible servers). Maps to `num_predict` for Ollama; ignored by `Provider::ClaudeCode` |
+| `setMaxTokens(int)` | Maximum tokens in the response (default 16000 for Claude, 2048 for Ollama, 4096 for OpenAI-compatible servers). Maps to `num_predict` for Ollama; ignored by `Provider::ClaudeCode`. Kept across `setProvider()` once set |
 | `isModelAllowed(QString model)` | Whether the model passes the filter set with `setModelFilter()` (see [What the user may change in the settings dialog](#what-the-user-may-change-in-the-settings-dialog)) |
 | `static modelMatches(QString model, QStringList patterns)` | True when the model matches one of the patterns (`*` and `?` wildcards, case-insensitive) |
 | `setProvider(Provider, url, apiKey)` / `provider()` | Switch backend at runtime. Starts a new conversation; tools, model and system prompt are kept |
@@ -145,6 +145,7 @@ Tool calls written as text: some local models (e.g. Qwen on Ollama) put the call
 |---|---|
 | `setValidateToolInput(bool)` / `validateToolInput()` | Opt-in schema validation before the handler runs (required fields, types, enum values case-insensitively). Default **off** |
 | `setMaxToolCallsPerTurn(int)` / `maxToolCallsPerTurn()` | Cap on executed tool calls per user turn; `0` = unlimited (default). Over the cap, handlers are skipped and `toolCallLimitReached(int)` is emitted once per turn |
+| `setMaxToolIterations(int)` / `maxToolIterations()` | Tool rounds (model asks, tools answer) one turn may run; at least 1, default `ProtocolBase::kDefaultMaxToolIterations`. At the limit the turn ends normally: `toolIterationLimitReached(N)`, then `responseReady` with a `[Stopped: tool-use iteration limit (N) reached]` note. Kept across `setProvider()`; ignored by `Provider::ClaudeCode` (its CLI runs the loop) |
 | `setToolConsentHandler(ToolConsentHandler)` | Accept/decline gate called synchronously on the GUI thread before every handler. Return `false` → handler skipped, model receives `"user declined"`. `nullptr` resets (default: everything allowed) |
 | `currentToolCallId()` | Inside the consent handler or a synchronous tool handler: the id of the Claude Code call it serves, as `toolCallAbandoned()` names it — read it before running an event loop. 0 outside a handler and for every other provider |
 | `setToolResultFilter(ToolResultFilter)` | Sees every tool result on its way back and returns what is passed on instead — to redact secrets, personal data, paths. GUI thread, before the size cap and `toolCompleted()`. Covers the result of every registered tool (`run_script` and `script_status` of `Scripting`, a tool run through `call_tool`, `find_tools`, timeouts, the library's own errors such as "tool is disabled" or input that does not fit) and what `callTool()` hands its caller, so a script calling a tool gets the filtered result too. Not filtered: the protocol's answer to a tool name that is not registered at all, which holds only the list of tool names. `nullptr` (default) = none |
@@ -214,6 +215,7 @@ using ContextWindowResolver = std::function<int(const QString& provider, const Q
 | `modelsAvailable(QStringList models)` | Result of `fetchAvailableModels()`. Empty = the fetch failed (`isAvailable()` is then `false`) or the server answered but offers no models (`isAvailable()` stays `true`). A fetch still running when `setEndpointUrl()` / `setProvider()` is called is dropped, so the next fetch reports for the new endpoint |
 | `modelChanged(QString model)` | The active model changed — including the automatic correction when the provider does not offer the configured one. Connect this to keep your own model UI honest |
 | `toolCallLimitReached(int limit)` | Once per turn when the tool-call cap is exceeded |
+| `toolIterationLimitReached(int limit)` | The turn ran `maxToolIterations()` tool rounds and ends; emitted just before its `responseReady` |
 | `toolsChanged()` | A tool was added or removed, or one of its switches changed |
 | `contextChanged()` | Something that feeds `contextBreakdown()` changed: system prompt, tool set or conversation. Hook for a live context display |
 
@@ -1532,7 +1534,7 @@ The library never throws. All errors surface through the `errorOccurred(QString)
 | Unknown tool | The LLM gets an error result naming the available tools and recovers; no `errorOccurred`, the turn continues |
 | Response cut off (`max_tokens`) | `responseReady` with a `[Response truncated ...]` note; a half-written tool call is dropped from the history |
 | Model declines (`refusal`) | Emits `errorOccurred`; the prompt is removed from the history |
-| Tool loop exceeds 25 rounds | `responseReady` with a `[Stopped: tool-use iteration limit ...]` note |
+| Tool loop reaches `maxToolIterations()` rounds | `toolIterationLimitReached(N)`, then `responseReady` with a `[Stopped: tool-use iteration limit (N) reached]` note |
 | Model list unavailable | `modelsAvailable({})`, `isAvailable()` becomes `false`; logged, no `errorOccurred` |
 | Server answers with an empty model list | `modelsAvailable({})`, `isAvailable()` stays `true`; the Settings dialog shows "No models available on this server." |
 | Malformed JSON | Emits `errorOccurred`, does not crash |

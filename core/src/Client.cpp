@@ -371,6 +371,10 @@ void Client::connectProtocol()
 
     // responseReady goes through a slot so we can update m_history first
     connect(m_protocol, &ProtocolBase::responseReady,   this, &Client::onProtocolResponseReady);
+    connect(m_protocol, &ProtocolBase::toolIterationLimitReached, this, [this](int limit) {
+        if (!m_compacting)
+            emit toolIterationLimitReached(limit);
+    });
     // The summary written during a compaction is not an answer to the user:
     // neither its text nor its (refused) tool calls are passed on.
     // Nothing is passed on once no turn is running: a protocol may still be
@@ -601,7 +605,7 @@ void Client::setModel(const QString& model)
 }
 
 QString Client::model() const                     { return m_currentModel; }
-void Client::setMaxTokens(int maxTokens)           { m_protocol->setMaxTokens(maxTokens); }
+void Client::setMaxTokens(int maxTokens)           { m_maxTokens = maxTokens; m_protocol->setMaxTokens(maxTokens); }
 void Client::setSystemPrompt(const QString& p)     { m_systemPrompt = p; m_protocol->setSystemPrompt(p); emit contextChanged(); }
 
 void Client::setApiKey(const QString& apiKey)
@@ -662,6 +666,9 @@ void Client::setProvider(Provider provider, const QString& url, const QString& a
     m_protocol->setStreamingEnabled(m_streamingEnabled);
     m_protocol->setReasoningSummaries(m_reasoningSummaries);
     m_protocol->setParallelToolCalls(m_parallelToolCalls);
+    m_protocol->setMaxToolIterations(m_maxToolIterations);
+    if (m_maxTokens > 0)
+        m_protocol->setMaxTokens(m_maxTokens);
     setVisionSupported(m_visionSupported);
     m_protocol->setContextLimit(m_contextPolicy.limitTokens);
     syncToolsToProtocol();
@@ -1516,6 +1523,12 @@ void Client::attachImages(const QList<QImage>& images)
 void Client::setCostLimitUsd(double usd)
 {
     m_costLimitUsd = usd;
+}
+
+void Client::setMaxToolIterations(int iterations)
+{
+    m_protocol->setMaxToolIterations(iterations);
+    m_maxToolIterations = m_protocol->maxToolIterations();
 }
 
 void Client::setParallelToolCalls(bool enabled)

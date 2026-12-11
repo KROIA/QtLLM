@@ -906,7 +906,7 @@ void ClaudeProtocol::processResponse(const QJsonObject& responseJson)
     // A server tool hit its internal iteration limit; re-sending the
     // conversation as it stands lets the model carry on.
     if (stopReason == "pause_turn") {
-        if (++m_turnToolIterations > kMaxToolIterations) {
+        if (++m_turnToolIterations > m_maxToolIterations) {
             failTurn(QStringLiteral("Turn did not complete (pause_turn limit reached)"));
             return;
         }
@@ -1103,13 +1103,14 @@ void ClaudeProtocol::finishToolRound(const QSharedPointer<ToolRound>& round)
     userMsg["content"] = toolResults;
     m_history.append(userMsg);
 
-    if (++m_turnToolIterations > kMaxToolIterations) {
+    if (++m_turnToolIterations >= m_maxToolIterations) {
         // Not an error for the caller: the turn ends normally, with a note.
         QString capText = assembleText(round->content);
         if (!capText.isEmpty())
             capText += QStringLiteral("\n\n");
         capText += QStringLiteral("[Stopped: tool-use iteration limit (%1) reached]")
-                       .arg(kMaxToolIterations);
+                       .arg(m_maxToolIterations);
+        emit toolIterationLimitReached(m_maxToolIterations);
         finishTurn(capText);
         return;
     }

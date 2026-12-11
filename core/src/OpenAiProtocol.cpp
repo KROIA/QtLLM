@@ -663,12 +663,13 @@ void OpenAiProtocol::finishToolRound(const QSharedPointer<ToolRound>& round)
         m_history.append(QJsonObject{{"role", "user"}, {"content", imageParts}});
     }
 
-    if (++m_turnToolIterations > kMaxToolIterations) {
+    if (++m_turnToolIterations >= m_maxToolIterations) {
         QString text = round->text;
         if (!text.isEmpty())
             text += QStringLiteral("\n\n");
         text += QStringLiteral("[Stopped: tool-use iteration limit (%1) reached]")
-                    .arg(kMaxToolIterations);
+                    .arg(m_maxToolIterations);
+        emit toolIterationLimitReached(m_maxToolIterations);
         finishTurn(text);
         return;
     }

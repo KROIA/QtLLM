@@ -78,6 +78,13 @@ public:
     virtual void setParallelToolCalls(bool enabled) { m_parallelToolCalls = enabled; }
     bool parallelToolCalls() const { return m_parallelToolCalls; }
 
+    // Tool rounds one turn may run; then the turn ends with a note in the
+    // text and toolIterationLimitReached(). At least 1. Providers that do not
+    // run the tool loop themselves (Claude Code) ignore it.
+    static constexpr int kDefaultMaxToolIterations = 25;
+    void setMaxToolIterations(int iterations) { m_maxToolIterations = iterations < 1 ? 1 : iterations; }
+    int maxToolIterations() const { return m_maxToolIterations; }
+
     // Abort the in-flight turn (and drop queued ones): the pending request is
     // cancelled and requestFinished() is emitted. No responseReady()/errorOccurred()
     // follows. Returns false (and does nothing) when no turn is in flight.
@@ -174,6 +181,9 @@ signals:
     // fetchModels() failed: no connection, or an answer that is no model list.
     // Always followed by modelsFetched({}).
     void modelsFetchFailed();
+    // The turn ran maxToolIterations() tool rounds and is ended; emitted just
+    // before responseReady() of that turn.
+    void toolIterationLimitReached(int limit);
     void responseReady(const QString& assembledText);
     // A piece of answer text as it arrives. Text written before a tool call is
     // streamed too; responseReady() still carries the final answer in full.
@@ -216,6 +226,7 @@ protected:
     bool   m_streamingEnabled = true;
     bool   m_reasoningSummaries = false;
     bool   m_parallelToolCalls = true;
+    int    m_maxToolIterations = kDefaultMaxToolIterations;
     // Incremented by every cancelTurn(). A loop that works through data it has
     // already received (stream parsing) remembers it and stops when it changes:
     // a handler of one of its own signals may have cancelled - and started - a turn.

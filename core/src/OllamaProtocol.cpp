@@ -652,12 +652,13 @@ void OllamaProtocol::finishToolRound(const QSharedPointer<ToolRound>& round)
     for (const QJsonObject& result : round->results)
         m_history.append(result);
 
-    if (++m_turnToolIterations > kMaxToolIterations) {
+    if (++m_turnToolIterations >= m_maxToolIterations) {
         QString text = round->text;
         if (!text.isEmpty())
             text += QStringLiteral("\n\n");
         text += QStringLiteral("[Stopped: tool-use iteration limit (%1) reached]")
-                    .arg(kMaxToolIterations);
+                    .arg(m_maxToolIterations);
+        emit toolIterationLimitReached(m_maxToolIterations);
         finishTurn(text);
         return;
     }

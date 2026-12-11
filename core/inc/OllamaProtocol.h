@@ -127,7 +127,6 @@ private:
 
     // Tool-use loop guard. Local models loop on a failing tool far more
     // readily than hosted ones, and nothing else ends such a turn.
-    static constexpr int kMaxToolIterations = 25;
     int             m_turnToolIterations = 0;
     int             m_turnGeneration = 0;   // bumped whenever a turn ends
 

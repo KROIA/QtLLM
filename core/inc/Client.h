@@ -213,7 +213,8 @@ public:
     bool isModelAllowed(const QString& model) const;
     // True when `model` matches one of the wildcard patterns.
     static bool modelMatches(const QString& model, const QStringList& patterns);
-    // Caps response length; maps to num_predict for Ollama.
+    // Caps response length; maps to num_predict for Ollama. Kept across
+    // setProvider(); until it is called each provider uses its own default.
     void setMaxTokens(int maxTokens);
     // Sent as the system prompt; empty = omitted. Changed mid-conversation,
     // `system` stays as sent and the next user message carries the new prompt
@@ -511,6 +512,14 @@ public:
     void setParallelToolCalls(bool enabled);
     bool parallelToolCalls() const { return m_parallelToolCalls; }
 
+    // Tool rounds one turn may run (default ProtocolBase::kDefaultMaxToolIterations,
+    // at least 1). At the limit the turn ends normally: responseReady() carries
+    // the text with a "[Stopped: tool-use iteration limit (N) reached]" note,
+    // preceded by toolIterationLimitReached(N). Kept across setProvider().
+    // The Claude Code provider runs its own tool loop and ignores it.
+    void setMaxToolIterations(int iterations);
+    int maxToolIterations() const { return m_maxToolIterations; }
+
     // Provider::OpenAI only - such servers have no standard way to tell
     // whether a model sees pictures. false: supportsImageInput() is false, a
     // prompt with pictures is not sent, and pictures from tool results stay
@@ -584,6 +593,9 @@ public:
 signals:
     // Emitted after all tool calls in a turn are resolved; text is the final LLM reply.
     void responseReady(const QString& text);
+    // The turn was ended after maxToolIterations() tool rounds; emitted just
+    // before its responseReady(), so an app need not parse the note in the text.
+    void toolIterationLimitReached(int limit);
     // A piece of answer text as it arrives (streaming). Includes text the
     // model writes before calling a tool.
     void responseDelta(const QString& text);
@@ -717,6 +729,8 @@ private:
     QStringList                   m_allowedModels, m_blockedModels;
     double                        m_costLimitUsd = 0.0;
     bool                          m_parallelToolCalls = true;
+    int                           m_maxToolIterations = ProtocolBase::kDefaultMaxToolIterations;
+    int                           m_maxTokens = 0;              // 0 = not set: provider default
     bool                          m_rollbackCancelledTurns = false;
     QString                       m_turnText;   // answer text streamed in the turn in flight
     bool                          m_visionSupported = true;
