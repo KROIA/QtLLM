@@ -18,8 +18,6 @@ set(QTLLM_HAS_FILE_TOOLBOX 0)
 set(QTLLM_HAS_PDF_READ 0)
 
 function(dep LIBRARY_MACRO_NAME SHARED_LIB STATIC_LIB STATIC_PROFILE_LIB INCLUDE_PATHS)
-    ## Core too: Qt5Config.cmake calls a Qt5Core function at its end and fails without it.
-    find_package(${QT_PACKAGE_NAME} QUIET COMPONENTS Core Pdf)
     if(NOT ${QT_PACKAGE_NAME}Pdf_FOUND)
         message(STATUS "QtLLM file toolbox: ON, ${QT_PACKAGE_NAME}Pdf not found, read_pdf is left out")
         return()
@@ -35,6 +33,11 @@ endfunction()
 
 if(QTLLM_TOOLBOX_FILES)
     set(QTLLM_HAS_FILE_TOOLBOX 1)
+    ## At file scope, not inside dep(): the first load of Qt's config sets
+    ## variables such as QT_DEFAULT_MAJOR_VERSION only in the calling scope,
+    ## and qt_add_translation (core/CMakeLists.txt) needs them later.
+    ## Core too: Qt5Config.cmake calls a Qt5Core function at its end and fails without it.
+    find_package(${QT_PACKAGE_NAME} QUIET COMPONENTS Core Pdf)
     dep(DEPENDENCY_NAME_MACRO
         DEPENDENCIES_FOR_SHARED_LIB
         DEPENDENCIES_FOR_STATIC_LIB
