@@ -92,6 +92,8 @@ The Qt 5 presets pick the newest installed `C:/Qt/5.*`. For another Qt 6 version
 cmake --preset x64-Debug -DQTLLM_SCRIPTING=OFF
 ```
 
+In a project that uses QtLLM as a dependency, the switches sit in its copy of `QtLLM.cmake` (the dependency file), inside `dep()` before `downloadStandardLibrary()`. Edit `ON`/`OFF` there. They only take effect where QtLLM is first fetched: if another dependency already fetched QtLLM earlier in the configure run, that one's settings apply.
+
 The option lives in `dependencies/ScriptHost.cmake`. To build against a local checkout of ScriptHost instead of the repository:
 
 ```bat

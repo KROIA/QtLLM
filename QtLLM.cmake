@@ -10,6 +10,15 @@ function(dep LIBRARY_MACRO_NAME SHARED_LIB STATIC_LIB STATIC_PROFILE_LIB INCLUDE
 	set(NO_UNITTESTS True)
 	set(ADDITIONAL_INCLUDE_PATHS )
 
+	# ---- QtLLM build switches: edit ON/OFF for your project ----
+	# Scripting (QtLLM::Scripting): the model writes one script instead of
+	# many tool calls. OFF: the ScriptHost library and the Qt module Qml are
+	# not fetched or linked; QTLLM_HAS_SCRIPTING is 0 in code.
+	set(QTLLM_SCRIPTING ON)
+	# Copy the OpenSSL DLLs Qt needs for https next to the programs.
+	# OFF if your application ships OpenSSL its own way.
+	set(QTLLM_DEPLOY_OPENSSL ON)
+
 	downloadStandardLibrary()
 endfunction()
 
