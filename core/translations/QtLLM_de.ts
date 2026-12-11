@@ -415,10 +415,6 @@ Nicht verwenden, wenn sich das Modell noch an frühere Details dieses Chats erin
         <translation>Bilder</translation>
     </message>
     <message>
-        <source>Remove the attached pictures</source>
-        <translation>Angehängte Bilder entfernen</translation>
-    </message>
-    <message>
         <source>There is no message to take back.</source>
         <translation>Es gibt keine Nachricht, die zurückgenommen werden kann.</translation>
     </message>
@@ -441,6 +437,30 @@ Nicht verwenden, wenn sich das Modell noch an frühere Details dieses Chats erin
     <message>
         <source>Context cleared</source>
         <translation>Kontext geleert</translation>
+    </message>
+    <message>
+        <source>Double-click to open</source>
+        <translation>Doppelklicken zum Öffnen</translation>
+    </message>
+    <message>
+        <source>Save as…</source>
+        <translation>Speichern unter…</translation>
+    </message>
+    <message>
+        <source>Save file</source>
+        <translation>Datei speichern</translation>
+    </message>
+    <message>
+        <source>Could not save %1.</source>
+        <translation>%1 konnte nicht gespeichert werden.</translation>
+    </message>
+    <message>
+        <source>File attachments are not enabled.</source>
+        <translation>Dateianhänge sind nicht aktiviert.</translation>
+    </message>
+    <message>
+        <source>Remove the attachments</source>
+        <translation>Anhänge entfernen</translation>
     </message>
 </context>
 <context>
@@ -737,29 +757,6 @@ Nicht verwenden, wenn sich das Modell noch an frühere Details dieses Chats erin
     </message>
 </context>
 <context>
-    <name>QtLLM::ToolSettingsWidget</name>
-    <message>
-        <source>No client bound - call setClient() to list the registered tools here.</source>
-        <translation>Kein Client verbunden - setClient() aufrufen, um die registrierten Werkzeuge hier aufzulisten.</translation>
-    </message>
-    <message>
-        <source>No tools registered.</source>
-        <translation>Keine Werkzeuge registriert.</translation>
-    </message>
-    <message>
-        <source>  - set by the application</source>
-        <translation>  - von der Anwendung festgelegt</translation>
-    </message>
-    <message>
-        <source>This tool is managed by the application and cannot be changed here.</source>
-        <translation>Dieses Werkzeug wird von der Anwendung verwaltet und kann hier nicht geändert werden.</translation>
-    </message>
-    <message>
-        <source>Other</source>
-        <translation>Sonstige</translation>
-    </message>
-</context>
-<context>
     <name>QtLLM::Tool</name>
     <message>
         <source>Call tool</source>
@@ -992,6 +989,57 @@ Nicht verwenden, wenn sich das Modell noch an frühere Details dieses Chats erin
     <message>
         <source>Write text file</source>
         <translation>Textdatei schreiben</translation>
+    </message>
+    <message>
+        <source>Read attachment</source>
+        <translation>Anhang lesen</translation>
+    </message>
+    <message>
+        <source>Create output file</source>
+        <translation>Ausgabedatei erstellen</translation>
+    </message>
+    <message>
+        <source>Convert image</source>
+        <translation>Bild konvertieren</translation>
+    </message>
+    <message>
+        <source>Create PDF</source>
+        <translation>PDF erstellen</translation>
+    </message>
+    <message>
+        <source>Read zip</source>
+        <translation>Zip-Archiv lesen</translation>
+    </message>
+    <message>
+        <source>Create zip</source>
+        <translation>Zip-Archiv erstellen</translation>
+    </message>
+    <message>
+        <source>Read PDF</source>
+        <translation>PDF lesen</translation>
+    </message>
+</context>
+<context>
+    <name>QtLLM::ToolSettingsWidget</name>
+    <message>
+        <source>No client bound - call setClient() to list the registered tools here.</source>
+        <translation>Kein Client verbunden - setClient() aufrufen, um die registrierten Werkzeuge hier aufzulisten.</translation>
+    </message>
+    <message>
+        <source>No tools registered.</source>
+        <translation>Keine Werkzeuge registriert.</translation>
+    </message>
+    <message>
+        <source>  - set by the application</source>
+        <translation>  - von der Anwendung festgelegt</translation>
+    </message>
+    <message>
+        <source>This tool is managed by the application and cannot be changed here.</source>
+        <translation>Dieses Werkzeug wird von der Anwendung verwaltet und kann hier nicht geändert werden.</translation>
+    </message>
+    <message>
+        <source>Other</source>
+        <translation>Sonstige</translation>
     </message>
 </context>
 </TS>
