@@ -1082,12 +1082,15 @@ namespace QtLLM
         }
         QList<QImage> images;
         QStringList files;
+        // A provider without picture input (e.g. Claude Code) gets picture
+        // files as paths like any other file - it may read them itself.
+        const bool asPictures = m_imageInput && (!m_client || m_client->supportsImageInput());
         for (const QUrl& url : data->urls()) {
             if (!url.isLocalFile())
                 continue;
             const QString path = url.toLocalFile();
             // Null for anything that is not a picture, folders included.
-            const QImage image = m_imageInput ? QImage(path) : QImage();
+            const QImage image = asPictures ? QImage(path) : QImage();
             if (!image.isNull())
                 images.append(image);
             else

@@ -612,7 +612,8 @@ enum class BuiltinTool {
     ListDirectory, ReadTextFile, WriteTextFile,  // consent-gated (see below)
     RepeatingTask,    // registers 3 tools: start/cancel/list_repeating_task(s)
     FileAttachments,  // read_attachment: reads files/folders dropped into the
-                      // ChatDockWidget; no consent dialog, own group "Attachments"
+                      // ChatDockWidget; no consent dialog, own group "Attachments";
+                      // picture files come back as an image (toolImage)
 };
 ```
 
@@ -734,7 +735,7 @@ Ready-made chat panel (`QDockWidget`): message bubbles with Markdown rendering, 
 
 Clearing: `setClearGuard(std::function<bool()>)` is asked before the clear button (or the slot `requestClear()`, the same path from code) clears; returning false keeps the conversation, adds no "Context cleared" marker and emits nothing. `requestClear()` returns false then.
 
-Optional features, off by default: `setImageInputEnabled(bool)` (paste, drop or attach pictures; `attachImages()` from code; signal `imagesSubmitted()` when no client is bound), file attachments (drop or paste files/folders, or `attachFiles(QStringList)`; needs a bound client with `read_attachment` enabled — `BuiltinTool::FileAttachments`; sending grants access via `BuiltinTools::allowAttachedPath` and appends one `<attachment kind="file|folder" path="..."/>` line per path, shown as chips in the bubble), `setRegenerateEnabled(bool)` (regenerate / edit the last message; an edit is given up by clicking the button again or pressing Esc in the input field, and replaces the exchange only when the changed message is sent), `setLoadButtonVisible(bool)` and `loadConversation(QJsonObject)` (continue a saved conversation).
+Optional features, off by default: `setImageInputEnabled(bool)` (paste, drop or attach pictures; `attachImages()` from code; signal `imagesSubmitted()` when no client is bound), file attachments (drop or paste files/folders, or `attachFiles(QStringList)`; needs a bound client with `read_attachment` enabled — `BuiltinTool::FileAttachments`; sending grants access via `BuiltinTools::allowAttachedPath` and appends one `<attachment kind="file|folder" path="..."/>` line per path, shown as chips in the bubble; a picture file stays a path chip when the provider has no picture input, and `read_attachment` shows it to the model as an image), `setRegenerateEnabled(bool)` (regenerate / edit the last message; an edit is given up by clicking the button again or pressing Esc in the input field, and replaces the exchange only when the changed message is sent), `setLoadButtonVisible(bool)` and `loadConversation(QJsonObject)` (continue a saved conversation).
 
 ---
 

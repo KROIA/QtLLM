@@ -11,6 +11,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QTemporaryDir>
+#include <QImage>
 #ifdef UNITTEST_GUI_ENABLED
 #include "FakeApi.h"
 #include <QAbstractButton>
@@ -46,6 +47,7 @@ public:
         ADD_TEST(TST_BuiltinTools::testRepeatingTaskRegistersThree);
         ADD_TEST(TST_BuiltinTools::testCancelHookOnPlainCallTool);
         ADD_TEST(TST_BuiltinTools::testAttachmentGrantedFileReads);
+        ADD_TEST(TST_BuiltinTools::testAttachmentPictureReturnsImage);
         ADD_TEST(TST_BuiltinTools::testAttachmentGrantedFolderListsAndReads);
         ADD_TEST(TST_BuiltinTools::testAttachmentUngrantedFileRefused);
         ADD_TEST(TST_BuiltinTools::testAttachmentPrefixAndDotDotRefused);
@@ -289,6 +291,28 @@ private:
         TEST_COMPARE(result["status"].toString(), QString("ok"));
         TEST_COMPARE(result["content"].toString(), QString("hello attachment"));
         TEST_ASSERT(!result["truncated"].toBool());
+    }
+
+    TEST_FUNCTION(testAttachmentPictureReturnsImage)
+    {
+        TEST_START;
+
+        QTemporaryDir tmp;
+        TEST_ASSERT(tmp.isValid());
+        const QString path = tmp.path() + "/pic.png";
+        QImage picture(8, 4, QImage::Format_RGB32);
+        picture.fill(Qt::red);
+        TEST_ASSERT(picture.save(path));
+
+        QtLLM::Client client("fake_key");
+        QtLLM::BuiltinTools::registerTool(&client, QtLLM::BuiltinTool::FileAttachments);
+        QtLLM::BuiltinTools::allowAttachedPath(&client, path);
+
+        const QJsonObject result = readAttachment(client, {{"path", path}});
+        TEST_COMPARE(result["status"].toString(), QString("ok"));
+        TEST_COMPARE(result["width"].toInt(), 8);
+        TEST_ASSERT(!result.contains("content"));   // not read as text
+        TEST_ASSERT(result.contains(QtLLM::kToolImagesKey) || result.contains("images"));
     }
 
     TEST_FUNCTION(testAttachmentGrantedFolderListsAndReads)

@@ -15,6 +15,7 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QImage>
 #include <QJsonArray>
 #include <QLocale>
 #include <QMessageBox>
@@ -649,7 +650,8 @@ void registerFileAttachments(Client* client)
             "on attached paths and on anything inside an attached folder. "
             "Folders: returns name, type ('file'/'dir') and size per entry, "
             "'limit' entries at a time (default 200); when 'truncated' is true, "
-            "call again with 'offset' set to 'nextOffset'. Files (UTF-8 text): "
+            "call again with 'offset' set to 'nextOffset'. Pictures (png, jpg, "
+            "...) are returned as an image you can see. Other files (UTF-8 text): "
             "returns maxBytes at a time (default 16384, maximum 262144); when "
             "'truncated' is true, call again with 'offset' set to 'nextOffset'. "
             "Read only as much as the task needs - everything read stays in "
@@ -678,7 +680,15 @@ void registerFileAttachments(Client* client)
             return toolError("path is not an attachment", {{"path", args["path"].toString()}});
         QJsonObject resolved = args;
         resolved["path"] = path;
-        return info.isDir() ? listDirectoryWork(resolved) : readTextFileWork(resolved);
+        if (info.isDir())
+            return listDirectoryWork(resolved);
+        // Pictures go to the model as images (protocol layer), not as bytes.
+        const QImage image(path);
+        if (!image.isNull())
+            return toolImage(image, {{"path", path},
+                                     {"width", image.width()},
+                                     {"height", image.height()}});
+        return readTextFileWork(resolved);
     });
 }
 
