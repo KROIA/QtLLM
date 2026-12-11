@@ -88,7 +88,6 @@ Detailed documentation is in the [`documentation/`](documentation/) folder:
 
 | Version | Highlights |
 |---|---|
-| [1.8.0](changelogs/1.8.0.md) | Unreleased: file and folder attachments for the model (`read_attachment`, drag & drop) |
 | [1.8.0](changelogs/1.8.0.md) | File/folder drag & drop attachments with previews, LLM output files with Save button, file toolbox (convert_image, create_pdf, zip, read_pdf) behind CMake toolbox switches, Qt 6 support, German translations |
 | [1.7.0](changelogs/1.7.0.md) | Cancel keeps the turn in the history (interrupt instead of rollback), Settings dialog keeps the Scripts tab across an engine swap |
 | [1.6.0](changelogs/1.6.0.md) | Background tool pools and client-thread step, stop a script on declined consent, stopped scripts drop their tool calls, translatable tool titles |
