@@ -100,7 +100,7 @@ One `TST_*.h` per area in `unittests/QtLLMTest/tests/`, among them:
 - `TST_Client` — tool registration, unregistration, history management
 - `TST_Provider` — Ollama client construction, `toOpenAiApiObject` schema structure
 - `TST_Agent`, `TST_AppInterface`, `TST_HarnessFeatures` — agents, the application interface, the chat widget
-- `TST_Scripting`, `TST_ScriptsWidget` — scripting and the Scripts tab (in a build with `QTLLM_SCRIPTING=ON`)
+- `TST_Scripting`, `TST_ScriptsWidget` — scripting and the Scripts tab (in a build with `QTLLM_TOOLBOX_SCRIPTING=ON`)
 
 Run via CTest:
 

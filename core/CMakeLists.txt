@@ -92,6 +92,21 @@ elseif(QT_ENABLE AND QTLLM_TS_FILES)
     message(WARNING "${QT_PACKAGE_NAME}LinguistTools not found: QtLLM is built without its translations.")
 endif()
 
+# File toolbox (dependencies/FileToolbox.cmake): the globs above always pick up
+# miniz and FileToolbox*.cpp, so they are taken out again when it is OFF.
+if(QTLLM_HAS_FILE_TOOLBOX)
+    set(_miniz_c "${CMAKE_CURRENT_SOURCE_DIR}/src/3rdparty/miniz/miniz.c")
+    ## Vendored third-party code: its warnings are not ours to fix.
+    if(MSVC)
+        set_source_files_properties("${_miniz_c}" PROPERTIES COMPILE_OPTIONS "/W0")
+    else()
+        set_source_files_properties("${_miniz_c}" PROPERTIES COMPILE_OPTIONS "-w")
+    endif()
+    unset(_miniz_c)
+else()
+    list(FILTER SOURCES EXCLUDE REGEX "/src/3rdparty/miniz/|/src/FileToolbox[^/]*\\.cpp$")
+endif()
+
 ## USER_SECTION_END
 
 if(QT_ENABLE)
@@ -222,6 +237,13 @@ if(TARGET ${LIBRARY_NAME}_translations)
         add_dependencies(${LIBRARY_NAME}_${profile} ${LIBRARY_NAME}_translations)
     endforeach()
 endif()
+
+## PUBLIC so applications can guard their use of the file toolbox too.
+foreach(profile IN LISTS PROFILES)
+    target_compile_definitions(${LIBRARY_NAME}_${profile} PUBLIC
+        QTLLM_HAS_FILE_TOOLBOX=$<BOOL:${QTLLM_HAS_FILE_TOOLBOX}>
+        QTLLM_HAS_PDF_READ=$<BOOL:${QTLLM_HAS_PDF_READ}>)
+endforeach()
 ## USER_SECTION_END
 
 ## USER_SECTION_START 4

@@ -84,17 +84,18 @@ The Qt 5 presets pick the newest installed `C:/Qt/5.*`. For another Qt 6 version
 
 | Option | Default | Effect |
 |---|---|---|
-| `QTLLM_SCRIPTING` | `ON` | Scripting ([Scripting.md](Scripting.md)). Fetches the [ScriptHost](https://github.com/KROIA/ScriptHost) library, which needs the Qt module **Qml**. `OFF` builds without both: there is no `QtLLM::Scripting` and `QTLLM_HAS_SCRIPTING` is 0 |
+| `QTLLM_TOOLBOX_SCRIPTING` | `ON` | Scripting toolbox ([Scripting.md](Scripting.md)). Fetches the [ScriptHost](https://github.com/KROIA/ScriptHost) library, which needs the Qt module **Qml**. `OFF` builds without both: there is no `QtLLM::Scripting` and `QTLLM_HAS_SCRIPTING` is 0. The old name `QTLLM_SCRIPTING` still works when `QTLLM_TOOLBOX_SCRIPTING` is not set, with a deprecation message |
+| `QTLLM_TOOLBOX_FILES` | `ON` | File toolbox: the tools `convert_image`, `create_pdf`, `read_zip`/`create_zip` and `read_pdf`. Compiles the bundled [miniz](https://github.com/richgel999/miniz) (MIT, `core/src/3rdparty/miniz/`) into QtLLM and links the Qt module **Pdf** when it is installed; `read_pdf` exists only then. `QTLLM_HAS_FILE_TOOLBOX` and `QTLLM_HAS_PDF_READ` are 1 or 0 in code (library and consumers). `OFF` builds without miniz and QtPdf |
 | `QTLLM_DEPLOY_OPENSSL` | `ON` | Copies the OpenSSL DLLs Qt needs for https next to the programs (see [OpenSSL](#openssl)). `OFF` for an application that ships OpenSSL its own way |
 | `QTLLM_OPENSSL_DIR` | empty | The folder that holds the two OpenSSL DLLs, when they should not be looked for |
 
 ```bat
-cmake --preset x64-Debug -DQTLLM_SCRIPTING=OFF
+cmake --preset x64-Debug -DQTLLM_TOOLBOX_SCRIPTING=OFF -DQTLLM_TOOLBOX_FILES=OFF
 ```
 
 In a project that uses QtLLM as a dependency, the switches sit in its copy of `QtLLM.cmake` (the dependency file), inside `dep()` before `downloadStandardLibrary()`. Edit `ON`/`OFF` there. They only take effect where QtLLM is first fetched: if another dependency already fetched QtLLM earlier in the configure run, that one's settings apply.
 
-The option lives in `dependencies/ScriptHost.cmake`. To build against a local checkout of ScriptHost instead of the repository:
+`QTLLM_TOOLBOX_SCRIPTING` lives in `dependencies/ScriptHost.cmake`, `QTLLM_TOOLBOX_FILES` in `dependencies/FileToolbox.cmake`. QtPdf comes with the Qt WebEngine component for Qt 5.15 and as the "Qt PDF" module for Qt 6; without it configure prints that `read_pdf` is left out. To build against a local checkout of ScriptHost instead of the repository:
 
 ```bat
 cmake --preset x64-Debug -DFETCHCONTENT_SOURCE_DIR_SCRIPTHOST="C:/path/to/ScriptHost"

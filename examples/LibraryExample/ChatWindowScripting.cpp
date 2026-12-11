@@ -316,7 +316,7 @@ void ChatWindow::saveScriptSettings()
 void ChatWindow::openScripts()
 {
     QMessageBox::information(this, "Scripts",
-        "This build has no scripting (CMake option QTLLM_SCRIPTING=OFF).");
+        "This build has no scripting (CMake option QTLLM_TOOLBOX_SCRIPTING=OFF).");
 }
 
 #endif

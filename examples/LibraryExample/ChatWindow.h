@@ -56,7 +56,7 @@ private:
     void registerTools();
     // Scripting: the inventory as methods a script can call, the policy on
     // them, saved scripts. In ChatWindowScripting.cpp. They do nothing in a
-    // build without scripting (QTLLM_SCRIPTING=OFF).
+    // build without scripting (QTLLM_TOOLBOX_SCRIPTING=OFF).
     void registerScripting();
     void saveScriptSettings();
     void openScripts();

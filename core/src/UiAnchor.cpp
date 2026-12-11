@@ -145,7 +145,7 @@ bool UiAnchor::setFromJson(const QJsonObject& json, QString* error)
         return fail(error, "follow: expected \"position\" or \"item\"");
     if (!isPlain(r))
         return fail(error, "item anchors (row, column, path, section, index, part, text) need QtLLM built with "
-                           "scripting (QTLLM_SCRIPTING); without it only the whole widget, at and rect work");
+                           "scripting (QTLLM_TOOLBOX_SCRIPTING); without it only the whole widget, at and rect work");
     if (r.contains("at") && !numbers(r.value("at"), { "x", "y" }))
         return fail(error, "at: expected {x, y} numbers");
     if (r.contains("rect") && (!numbers(r.value("rect"), { "x", "y", "width", "height" })

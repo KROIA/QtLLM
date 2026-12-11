@@ -156,7 +156,7 @@ namespace QtLLM
         // was the current tab, it becomes current again when an engine is bound
         // (unless the user picked another tab meanwhile), so swapping engines
         // keeps the user's tab. The tab is ScriptHost's ScriptsWidget. In a build
-        // without scripting (QTLLM_SCRIPTING=OFF) both do nothing and there is
+        // without scripting (QTLLM_TOOLBOX_SCRIPTING=OFF) both do nothing and there is
         // no tab.
         void setScripting(ScriptHost::ScriptEngine* scripting);
         ScriptHost::ScriptsWidget* scriptsWidget() const;

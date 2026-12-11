@@ -1372,7 +1372,7 @@ Everything optional is a switch the application sets in code; nothing below is o
 | Tools on demand | `Client::setToolDeferred(name, bool)` / `setToolGroupDeferred(group, bool)` |
 | UI tools | `AppInterface::setCapabilityEnabled(capability, bool)`, one flag per tool family; `setWindowDiscoveryEnabled(bool)` |
 | Application help | `AppKnowledge::setEnabled(bool)` |
-| Scripting (build) | CMake option `QTLLM_SCRIPTING` in `dependencies/ScriptHost.cmake`; `QTLLM_HAS_SCRIPTING` in code |
+| Scripting (build) | CMake option `QTLLM_TOOLBOX_SCRIPTING` in `dependencies/ScriptHost.cmake`; `QTLLM_HAS_SCRIPTING` in code |
 | Scripting for the model | `Scripting::setEnabled(bool)`; approval per kind of script with `setApprovalRequired(kind, bool)` or `setApproval(preset)`; `setReadOnly(bool)` holds the model's runs to reading |
 | Each method a script can call | `Scripting::setMethodEnabled(name, bool)` / `setMethodGroupEnabled(group, bool)`; tools as methods with `exposeTool` |
 | What the user may change about scripting | `Scripting::setEnabledUserConfigurable`, `setApprovalUserConfigurable`, `setMethodUserConfigurable`, `setUserMayEditScripts`, `setDebuggerEnabled` |
@@ -1506,7 +1506,7 @@ scripting->registerMethod(read, [this](const QJsonObject& args) -> QJsonValue {
 | User interface | `SettingsDialog::setScripting()` adds the Scripts tab (`QtLLM::ScriptsWidget`); `QtLLM::ScriptEditorDialog` is the editor with runner and call stepping |
 | User's choices | `userSettings()` / `applyUserSettings()` |
 
-Built with `QTLLM_SCRIPTING=OFF` none of this exists and `QTLLM_HAS_SCRIPTING` is 0.
+Built with `QTLLM_TOOLBOX_SCRIPTING=OFF` none of this exists and `QTLLM_HAS_SCRIPTING` is 0.
 
 ---
 

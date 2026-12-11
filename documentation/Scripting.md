@@ -33,10 +33,10 @@ The engine is a library of its own, [ScriptHost](https://github.com/KROIA/Script
 ScriptHost is an optional dependency, declared in `dependencies/ScriptHost.cmake`. It uses `QJSEngine` and so brings the Qt module **Qml**.
 
 ```
-cmake --preset x64-Debug -DQTLLM_SCRIPTING=OFF
+cmake --preset x64-Debug -DQTLLM_TOOLBOX_SCRIPTING=OFF
 ```
 
-| `QTLLM_SCRIPTING` | Effect |
+| `QTLLM_TOOLBOX_SCRIPTING` | Effect |
 |---|---|
 | `ON` (default) | ScriptHost is fetched and linked; `QtLLM::Scripting` exists; `QTLLM_HAS_SCRIPTING` is 1 |
 | `OFF` | Nothing is fetched, no Qml. `Scripting.h` declares nothing; `QTLLM_HAS_SCRIPTING` is 0; the Settings dialog has no Scripts tab |

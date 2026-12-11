@@ -2,7 +2,7 @@
 #include "QtLLM_base.h"
 
 // Scripting is built on the ScriptHost library, an optional dependency
-// (CMake option QTLLM_SCRIPTING, see dependencies/ScriptHost.cmake). Without
+// (CMake option QTLLM_TOOLBOX_SCRIPTING, see dependencies/ScriptHost.cmake). Without
 // it this header declares nothing and QTLLM_HAS_SCRIPTING is 0:
 //
 //   #if QTLLM_HAS_SCRIPTING
