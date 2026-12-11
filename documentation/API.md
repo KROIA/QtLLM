@@ -621,11 +621,13 @@ enum class BuiltinTool {
     ImageConvert,     // convert_image: format, width/height, quality, rotate, crop
     CreatePdf,        // create_pdf: Markdown (default) or HTML, A4 or Letter
     Zip,              // read_zip (list / read an entry) and create_zip
-    ReadPdf,          // read_pdf: not implemented yet, isAvailable() is false
+    ReadPdf,          // read_pdf: text page by page (20 pages / ~64000 chars per call,
+                      // truncated + nextPage), render:true adds page images (max 5);
+                      // only with QtPdf (QTLLM_HAS_PDF_READ), no Context::chat needed
 };
 ```
 
-The enum is the same in every build. The file toolbox values are only available when the library was built with `QTLLM_TOOLBOX_FILES=ON` (`QTLLM_HAS_FILE_TOOLBOX` is 1), see [Building.md](Building.md). Their inputs must be attached paths (`allowAttachedPath`, the same grant `read_attachment` uses); their results are written to a temporary folder, granted for `read_attachment` and shown with `ChatDockWidget::addOutputFile`, so all of them except `read_zip` need `Context::chat`. `read_zip` caps an extracted entry at 64 MB.
+The enum is the same in every build. The file toolbox values are only available when the library was built with `QTLLM_TOOLBOX_FILES=ON` (`QTLLM_HAS_FILE_TOOLBOX` is 1), see [Building.md](Building.md). Their inputs must be attached paths (`allowAttachedPath`, the same grant `read_attachment` uses); their results are written to a temporary folder, granted for `read_attachment` and shown with `ChatDockWidget::addOutputFile`, so all of them except `read_zip` and `read_pdf` need `Context::chat`. `read_zip` caps an extracted entry at 64 MB. `read_pdf` exists only when `QTLLM_HAS_PDF_READ` is 1 (Qt PDF found at configure time); then `read_attachment`'s description points the model to it for PDFs.
 
 ```cpp
 struct BuiltinTools::Context {
@@ -644,7 +646,7 @@ struct BuiltinTools::Context {
 | `static registerTools(Client*, QList<BuiltinTool>, Context = {})` | Register several at once (do this before the first `sendPrompt` to keep the prompt cache warm) |
 | `static toolName(BuiltinTool)` | Model-facing name, e.g. `"file_dialog"`. `RepeatingTask` returns its primary tool `"start_repeating_task"` (it also registers `cancel_repeating_task` and `list_repeating_tasks`) |
 | `static allTools()` | All available enum values (see `isAvailable`) in declaration order — basis for settings UIs |
-| `static isAvailable(BuiltinTool)` | False for tools this build leaves out: the file toolbox when `QTLLM_HAS_FILE_TOOLBOX` is 0, and `ReadPdf` (not implemented yet). `registerTool()` on such a tool logs a warning and registers nothing |
+| `static isAvailable(BuiltinTool)` | False for tools this build leaves out: the file toolbox when `QTLLM_HAS_FILE_TOOLBOX` is 0, and `ReadPdf` when `QTLLM_HAS_PDF_READ` is 0 (Qt PDF not installed at build time, e.g. Qt 5.15 without WebEngine's QtPdf). `registerTool()` on such a tool logs a warning and registers nothing |
 | `static allowAttachedPath(Client*, QString)` | Grants `read_attachment` access to a file, or a folder and everything inside it (canonical path, stored on the client; missing paths ignored). `ChatDockWidget` calls it for attached files on send. The `<attachment .../>` tags in message text never grant anything |
 
 Every built-in tool carries `title`/`group`/`statusText` metadata and behaves like a user tool afterwards (`setToolEnabled`, validation, consent hook, call cap all apply).

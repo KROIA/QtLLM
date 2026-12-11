@@ -27,6 +27,10 @@
 #include <QTextDocument>
 #include <QAbstractTextDocumentLayout>
 #include <QTransform>
+#if QTLLM_HAS_PDF_READ
+#include <QPdfDocument>
+#include <QPdfSelection>
+#endif
 
 namespace QtLLM
 {
@@ -551,6 +555,98 @@ void registerZip(Client* client, ChatDockWidget* chat)
         return createZip(clientGuard, chatGuard, args);
     });
 }
+
+#if QTLLM_HAS_PDF_READ
+
+// ------------------------------------------------------------------ read_pdf
+
+void registerReadPdf(Client* client)
+{
+    Tool tool;
+    tool.setName("read_pdf")
+        .setDescription(
+            "Extract the text of an attached PDF page by page, at most 20 pages per call "
+            "(default: 10 from fromPage). When 'truncated' is true, call again with "
+            "fromPage set to 'nextPage'. Set render to true for scanned PDFs or when the "
+            "layout and figures matter: the pages (at most 5 per call) then also come back "
+            "as images - images are expensive, so render only the pages you need.")
+        .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Read PDF"))
+        .setGroup("Files")
+        .setStatusText("Reading PDF…")
+        .addParameter("path", "string", "Absolute path of an attached .pdf file.", true)
+        .addParameter("fromPage", "integer", "First page, 1-based (default 1).", false)
+        .addParameter("toPage", "integer", "Last page (default fromPage + 9).", false)
+        .addParameter("render", "boolean", "true also returns the pages as images (default false).", false)
+        .setMaxResultChars(0)
+        .setReadOnly(true);
+
+    QPointer<Client> clientGuard(client);
+    client->registerTool(tool, [clientGuard](const QJsonObject& args) -> QJsonObject {
+        const QString path = grantedInput(clientGuard, args["path"].toString());
+        if (path.isEmpty())
+            return notAttached(args["path"].toString());
+
+        QPdfDocument doc;
+        const QPdfDocument::Error error = doc.load(path);
+        if (error != QPdfDocument::Error::None || doc.status() != QPdfDocument::Status::Ready) {
+            QString reason = QStringLiteral("cannot read the PDF");
+            if (error == QPdfDocument::Error::IncorrectPassword)
+                reason = QStringLiteral("the PDF is password-protected");
+            else if (error == QPdfDocument::Error::UnsupportedSecurityScheme)
+                reason = QStringLiteral("the PDF uses an unsupported security scheme");
+            else if (error == QPdfDocument::Error::InvalidFileFormat)
+                reason = QStringLiteral("not a valid PDF file");
+            return toolError(reason, {{"path", path}});
+        }
+
+        const int pageCount = doc.pageCount();
+        const int fromPage = args.value("fromPage").toInt(1);
+        if (fromPage < 1 || fromPage > pageCount)
+            return toolError("fromPage is out of range", {{"pageCount", pageCount}});
+        const int toPage = qBound(fromPage, args.value("toPage").toInt(fromPage + 9),
+                                  qMin(pageCount, fromPage + 19));
+        const bool render = args.value("render").toBool(false);
+
+        // Text beyond this stays for the next call.
+        const int maxChars = 64000;
+        QJsonArray pages;
+        int chars = 0;
+        int page = fromPage;
+        for (; page <= toPage; ++page) {
+            const QString text = doc.getAllText(page - 1).text();
+            if (!pages.isEmpty() && chars + text.size() > maxChars)
+                break;
+            chars += int(text.size());
+            pages.append(QJsonObject{{"page", page}, {"text", text.left(maxChars)}});
+        }
+        // truncated: pages remain after the ones returned.
+        QJsonObject payload{{"pageCount", pageCount}, {"pages", pages}, {"truncated", page <= pageCount}};
+        if (page <= pageCount)
+            payload["nextPage"] = page;
+        QJsonObject result = toolOk(payload);
+
+        if (render) {
+            const int lastRendered = qMin(page - 1, fromPage + 4);
+            for (int p = fromPage; p <= lastRendered; ++p) {
+                QSizeF size = doc.pagePointSize(p - 1);
+                if (size.isEmpty())
+                    continue;
+                size.scale(1200, 1200, Qt::KeepAspectRatio);
+                const QImage rendered = doc.render(p - 1, size.toSize());
+                // Pages render with a transparent background.
+                QImage flat(rendered.size(), QImage::Format_RGB32);
+                flat.fill(Qt::white);
+                QPainter painter(&flat);
+                painter.drawImage(0, 0, rendered);
+                painter.end();
+                toolAddImage(result, flat);
+            }
+        }
+        return result;
+    });
+}
+
+#endif
 
 } // namespace Internal
 } // namespace QtLLM

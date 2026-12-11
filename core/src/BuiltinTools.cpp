@@ -730,6 +730,9 @@ void registerFileAttachments(Client* client)
             "...) are returned as an image you can see. Other files (UTF-8 text): "
             "returns maxBytes at a time (default 16384, maximum 262144); when "
             "'truncated' is true, call again with 'offset' set to 'nextOffset'. "
+#if QTLLM_HAS_PDF_READ
+            "For PDFs use read_pdf. "
+#endif
             "Read only as much as the task needs - everything read stays in "
             "the conversation.")
         .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Read attachment"))
@@ -1116,7 +1119,10 @@ void BuiltinTools::registerTool(Client* client, BuiltinTool tool,
     case BuiltinTool::CreatePdf:
     case BuiltinTool::Zip:
 #endif
-    case BuiltinTool::ReadPdf:   // not implemented yet; isAvailable() is false
+    case BuiltinTool::ReadPdf:
+#if QTLLM_HAS_PDF_READ
+        registerReadPdf(client);
+#endif
         break;
     }
 }
@@ -1195,8 +1201,7 @@ bool BuiltinTools::isAvailable(BuiltinTool tool)
     case BuiltinTool::Zip:
         return QTLLM_HAS_FILE_TOOLBOX != 0;
     case BuiltinTool::ReadPdf:
-        // ponytail: read_pdf is not written yet; check QTLLM_HAS_PDF_READ here once it is.
-        return false;
+        return QTLLM_HAS_FILE_TOOLBOX != 0 && QTLLM_HAS_PDF_READ != 0;
     default:
         return true;
     }

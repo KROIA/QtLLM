@@ -46,7 +46,8 @@ enum class BuiltinTool
     ImageConvert,     // convert_image: format, resize, crop, rotate
     CreatePdf,        // create_pdf: Markdown or HTML to PDF
     Zip,              // registers read_zip and create_zip
-    ReadPdf,          // read_pdf: needs QtPdf at build time (not implemented yet)
+    ReadPdf,          // read_pdf: text per page, optional page images; needs
+                      // QtPdf at build time (QTLLM_HAS_PDF_READ); no chat needed
 };
 
 // Registrar for the built-in tools:

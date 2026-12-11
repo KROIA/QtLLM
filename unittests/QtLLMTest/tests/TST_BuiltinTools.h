@@ -269,8 +269,8 @@ private:
     {
         QDir().mkpath(QFileInfo(path).absolutePath());
         QFile file(path);
-        file.open(QIODevice::WriteOnly);
-        file.write(content);
+        if (file.open(QIODevice::WriteOnly))   // a failure shows up as a content mismatch
+            file.write(content);
     }
 
     static QJsonObject readAttachment(QtLLM::Client& client, const QJsonObject& args)
@@ -440,8 +440,7 @@ private:
     static QByteArray fileBytes(const QString& path)
     {
         QFile file(path);
-        file.open(QIODevice::ReadOnly);
-        return file.readAll();
+        return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
     }
 
     TEST_FUNCTION(testOutputFileTextWritten)

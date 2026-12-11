@@ -38,6 +38,9 @@ QJsonObject writeOutputFile(Client* client, ChatDockWidget* chat, const QString&
 void registerImageConvert(Client* client, ChatDockWidget* chat);
 void registerCreatePdf(Client* client, ChatDockWidget* chat);
 void registerZip(Client* client, ChatDockWidget* chat);
+#if QTLLM_HAS_PDF_READ
+void registerReadPdf(Client* client);
+#endif
 #endif
 
 } // namespace Internal

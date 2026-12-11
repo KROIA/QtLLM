@@ -16,6 +16,10 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <functional>
+#if QTLLM_HAS_PDF_READ
+#include <QPainter>
+#include <QPdfWriter>
+#endif
 
 class TST_FileToolbox : public UnitTest::Test
 {
@@ -33,6 +37,9 @@ public:
         ADD_TEST(TST_FileToolbox::testCropAndRotate);
         ADD_TEST(TST_FileToolbox::testCreatePdf);
         ADD_TEST(TST_FileToolbox::testCreateAndReadZip);
+#if QTLLM_HAS_PDF_READ
+        ADD_TEST(TST_FileToolbox::testReadPdf);
+#endif
 #endif
     }
 
@@ -65,15 +72,14 @@ private:
     {
         QDir().mkpath(QFileInfo(path).absolutePath());
         QFile file(path);
-        file.open(QIODevice::WriteOnly);
-        file.write(content);
+        if (file.open(QIODevice::WriteOnly))   // a failure shows up as a content mismatch
+            file.write(content);
     }
 
     static QByteArray fileBytes(const QString& path)
     {
         QFile file(path);
-        file.open(QIODevice::ReadOnly);
-        return file.readAll();
+        return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
     }
 
     TEST_FUNCTION(testAvailability)
@@ -83,13 +89,14 @@ private:
         TEST_ASSERT(QtLLM::BuiltinTools::isAvailable(QtLLM::BuiltinTool::ImageConvert));
         TEST_ASSERT(QtLLM::BuiltinTools::isAvailable(QtLLM::BuiltinTool::CreatePdf));
         TEST_ASSERT(QtLLM::BuiltinTools::isAvailable(QtLLM::BuiltinTool::Zip));
-        TEST_ASSERT(!QtLLM::BuiltinTools::isAvailable(QtLLM::BuiltinTool::ReadPdf));
-        TEST_ASSERT(!QtLLM::BuiltinTools::allTools().contains(QtLLM::BuiltinTool::ReadPdf));
+        const bool pdf = QTLLM_HAS_PDF_READ != 0;
+        TEST_COMPARE(QtLLM::BuiltinTools::isAvailable(QtLLM::BuiltinTool::ReadPdf), pdf);
+        TEST_COMPARE(QtLLM::BuiltinTools::allTools().contains(QtLLM::BuiltinTool::ReadPdf), pdf);
 
         // An unavailable tool registers nothing.
         QtLLM::Client client("fake_key");
         QtLLM::BuiltinTools::registerTool(&client, QtLLM::BuiltinTool::ReadPdf);
-        TEST_ASSERT(client.toolNames().isEmpty());
+        TEST_COMPARE(client.toolNames(), pdf ? QStringList{"read_pdf"} : QStringList());
     }
 
     // read_zip needs no chat, so the grant check is reached without one.
@@ -271,6 +278,53 @@ private:
                                   QJsonObject{{"name", "/x.txt"}, {"content", "2"}}}}});
         TEST_COMPARE(duplicate["message"].toString(), QString("duplicate entry name"));
     }
+
+#if QTLLM_HAS_PDF_READ
+    TEST_FUNCTION(testReadPdf)
+    {
+        TEST_START;
+
+        QTemporaryDir tmp;
+        TEST_ASSERT(tmp.isValid());
+        const QString pdf = tmp.path() + "/two.pdf";
+        {
+            QPdfWriter writer(pdf);
+            writer.setResolution(72);
+            QPainter painter(&writer);
+            QFont font = painter.font();
+            font.setPointSize(24);
+            painter.setFont(font);
+            painter.drawText(QPointF(50, 100), "MarkerPageOne");
+            writer.newPage();
+            painter.drawText(QPointF(50, 100), "MarkerPageTwo");
+        }
+
+        QtLLM::Client client("fake_key");
+        QtLLM::BuiltinTools::registerTool(&client, QtLLM::BuiltinTool::ReadPdf);
+
+        const QJsonObject refused = call(client, "read_pdf", {{"path", pdf}});
+        TEST_COMPARE(refused["message"].toString(), QString("path is not an attachment"));
+
+        QtLLM::BuiltinTools::allowAttachedPath(&client, tmp.path());
+        const QJsonObject result = call(client, "read_pdf", {{"path", pdf}});
+        TEST_COMPARE(result["status"].toString(), QString("ok"));
+        TEST_COMPARE(result["pageCount"].toInt(), 2);
+        const QJsonArray pages = result["pages"].toArray();
+        TEST_COMPARE(pages.size(), 2);
+        TEST_ASSERT(pages[0].toObject()["text"].toString().contains("MarkerPageOne"));
+        TEST_ASSERT(pages[1].toObject()["text"].toString().contains("MarkerPageTwo"));
+        TEST_ASSERT(!result["truncated"].toBool());
+
+        const QJsonObject second = call(client, "read_pdf", {{"path", pdf}, {"fromPage", 2}, {"render", true}});
+        TEST_COMPARE(second["pages"].toArray().size(), 1);
+        TEST_COMPARE(second["pages"].toArray()[0].toObject()["page"].toInt(), 2);
+        TEST_ASSERT(second[QtLLM::kToolImagesKey].toArray().size() == 1 || second["images"].toInt() == 1);
+
+        writeFile(tmp.path() + "/broken.pdf", "not a pdf");
+        const QJsonObject broken = call(client, "read_pdf", {{"path", tmp.path() + "/broken.pdf"}});
+        TEST_COMPARE(broken["status"].toString(), QString("error"));
+    }
+#endif
 
 #endif
 };
