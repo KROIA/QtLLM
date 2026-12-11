@@ -617,6 +617,20 @@ private:
         widget.apply();
         TEST_ASSERT(!client.isToolEnabled("free"));
 
+        // QL-77: the filter hides what does not match name/title/description/group,
+        // and empty group headers; it survives a rebuild.
+        widget.setFilterText("NEWCOM");
+        TEST_ASSERT(check("qtllm_tool_free")->isHidden());
+        TEST_ASSERT(!check("qtllm_tool_newcomer")->isHidden());
+        client.registerTool(tool("other"), ok);
+        TEST_ASSERT(check("qtllm_tool_other")->isHidden());
+        TEST_ASSERT(!check("qtllm_tool_newcomer")->isHidden());
+        widget.setFilterText("group");
+        TEST_ASSERT(!check("qtllm_tool_free")->isHidden());
+        TEST_ASSERT(check("qtllm_tool_newcomer")->isHidden());
+        widget.setFilterText(QString());
+        TEST_ASSERT(!check("qtllm_tool_newcomer")->isHidden());
+
         // Immediate mode, for a settings page without an Apply button.
         widget.setApplyImmediately(true);
         check("qtllm_tool_free")->click();

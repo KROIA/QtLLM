@@ -5,6 +5,7 @@
 #include <QWidget>
 
 class QCheckBox;
+class QLineEdit;
 class QVBoxLayout;
 
 namespace QtLLM
@@ -45,6 +46,11 @@ public:
     // Called automatically when the client's tools change.
     void refresh();
 
+    // The filter bar above the list: only tools whose name, title,
+    // description or group contain the text (case-insensitive) are shown.
+    void setFilterText(const QString& text);
+    QString filterText() const;
+
 signals:
     // The user switched a tool (not yet applied unless applyImmediately()).
     void changed(const QString& toolName, bool enabled);
@@ -55,6 +61,11 @@ private:
     QVBoxLayout*              m_layout = nullptr;
     QMap<QString, QCheckBox*> m_checks;     // tool name -> check box
     QMap<QString, bool>       m_pending;    // switched by the user, not applied yet
+    QLineEdit*                m_filter = nullptr;
+    // One per group header: the header, then per tool its widgets and the text the filter searches.
+    struct FilterGroup { QWidget* header; QList<QPair<QString, QList<QWidget*>>> tools; };
+    QList<FilterGroup>        m_filterGroups;
+    void applyFilter();
     bool                      m_lockedVisible = true;
     bool                      m_immediate = false;
     bool                      m_applying = false;

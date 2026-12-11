@@ -4,6 +4,7 @@
 
 #include <QCheckBox>
 #include <QLabel>
+#include <QLineEdit>
 #include <QScrollArea>
 #include <QVBoxLayout>
 #include <map>
@@ -16,6 +17,12 @@ ToolSettingsWidget::ToolSettingsWidget(QWidget* parent)
 {
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
+    m_filter = new QLineEdit(this);
+    m_filter->setObjectName(QStringLiteral("qtllm_toolFilter"));
+    m_filter->setPlaceholderText(tr("Filter tools"));
+    m_filter->setClearButtonEnabled(true);
+    connect(m_filter, &QLineEdit::textChanged, this, &ToolSettingsWidget::applyFilter);
+    outer->addWidget(m_filter);
     auto* scroll = new QScrollArea(this);
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
@@ -80,6 +87,7 @@ void ToolSettingsWidget::refresh()
     // exec() is not processed until the dialog closes, and the removed
     // widgets would stay visible as a pile at (0,0).
     m_checks.clear();
+    m_filterGroups.clear();
     while (m_layout->count() > 1) {
         QLayoutItem* item = m_layout->takeAt(0);
         if (item->widget()) {
@@ -94,6 +102,7 @@ void ToolSettingsWidget::refresh()
         label->setWordWrap(true);
         label->setStyleSheet(style);
         m_layout->insertWidget(m_layout->count() - 1, label);
+        return label;
     };
     const QString hint = QStringLiteral("color: #888;");
 
@@ -114,7 +123,7 @@ void ToolSettingsWidget::refresh()
     }
 
     auto addGroup = [&](const QString& title, const QList<Tool>& tools) {
-        addLabel(title, QStringLiteral("font-weight: bold; margin-top: 8px;"));
+        FilterGroup group{addLabel(title, QStringLiteral("font-weight: bold; margin-top: 8px;")), {}};
         for (const Tool& tool : tools) {
             const QString name = tool.name();
             const bool locked = !m_client->isToolUserConfigurable(name);
@@ -138,9 +147,13 @@ void ToolSettingsWidget::refresh()
             m_layout->insertWidget(m_layout->count() - 1, check);
             m_checks.insert(name, check);
 
+            QList<QWidget*> widgets{check};
             if (!tool.description().isEmpty())
-                addLabel(tool.description(), QStringLiteral("color: #888; margin-left: 24px;"));
+                widgets << addLabel(tool.description(), QStringLiteral("color: #888; margin-left: 24px;"));
+            group.tools.append({QStringList{name, tool.title(), tool.description(), title}.join(QLatin1Char('\n')),
+                                widgets});
         }
+        m_filterGroups.append(group);
     };
 
     for (const auto& entry : groups) {
@@ -150,6 +163,32 @@ void ToolSettingsWidget::refresh()
     const auto ungrouped = groups.find(QString());
     if (ungrouped != groups.end())
         addGroup(tr("Other"), ungrouped->second);
+    applyFilter();
+}
+
+void ToolSettingsWidget::setFilterText(const QString& text)
+{
+    m_filter->setText(text);
+}
+
+QString ToolSettingsWidget::filterText() const
+{
+    return m_filter->text();
+}
+
+void ToolSettingsWidget::applyFilter()
+{
+    const QString text = m_filter->text().trimmed();
+    for (const FilterGroup& group : m_filterGroups) {
+        bool any = false;
+        for (const auto& tool : group.tools) {
+            const bool match = text.isEmpty() || tool.first.contains(text, Qt::CaseInsensitive);
+            any = any || match;
+            for (QWidget* w : tool.second)
+                w->setHidden(!match);
+        }
+        group.header->setHidden(!any);
+    }
 }
 
 } // namespace QtLLM

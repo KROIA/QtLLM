@@ -1022,6 +1022,10 @@ Nicht verwenden, wenn sich das Modell noch an frühere Details dieses Chats erin
 <context>
     <name>QtLLM::ToolSettingsWidget</name>
     <message>
+        <source>Filter tools</source>
+        <translation>Werkzeuge filtern</translation>
+    </message>
+    <message>
         <source>No client bound - call setClient() to list the registered tools here.</source>
         <translation>Kein Client verbunden - setClient() aufrufen, um die registrierten Werkzeuge hier aufzulisten.</translation>
     </message>

@@ -861,6 +861,7 @@ The tools of a client, grouped, with a check box each. The Settings dialog's **T
 |---|---|
 | `setClient(Client*)` / `client()` | The client whose tools are listed |
 | `setLockedToolsVisible(bool)` | Locked tools greyed out (default) or not listed |
+| `setFilterText(QString)` / `filterText()` | The filter bar above the list (`qtllm_toolFilter`): only tools whose name, title, description or group contain the text (case-insensitive) are shown |
 | `setApplyImmediately(bool)` | `true`: a click changes the client at once. `false` (default): `apply()` writes the choices, for a dialog with OK / Apply / Cancel |
 | `apply()` | Writes the user's choices to the client (`Client::setToolEnabledByUser`) |
 | `refresh()` | Rebuilds the list from the client; choices not yet applied are kept. Called automatically when the client's tools change |
