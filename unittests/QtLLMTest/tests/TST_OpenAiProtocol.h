@@ -717,7 +717,7 @@ private:
             api.enqueue(FakeOpenAi::completion("", QJsonArray{
                 FakeOpenAi::toolCall(QString("c%1").arg(i), "get_weather", "{\"city\":\"Rome\"}")}, "tool_calls"));
         QtLLM::OpenAiProtocol protocol(api.baseUrl(), "");
-        TEST_COMPARE(protocol.maxToolIterations(), QtLLM::ProtocolBase::kDefaultMaxToolIterations);
+        TEST_COMPARE(protocol.maxToolIterations(), 100);   // QL-80
         protocol.setMaxToolIterations(3);
         int invoked = 0;
         protocol.setTools({weatherSchema()},
