@@ -585,7 +585,13 @@ void registerReadPdf(Client* client)
         const QString path = grantedInput(clientGuard, args["path"].toString());
         if (path.isEmpty())
             return notAttached(args["path"].toString());
+        return readPdfWork(path, args);
+    });
+}
 
+QJsonObject readPdfWork(const QString& path, const QJsonObject& args)
+{
+    {
         QPdfDocument doc;
         const QPdfDocument::Error error = doc.load(path);
         if (error != QPdfDocument::Error::None || doc.status() != QPdfDocument::Status::Ready) {
@@ -643,7 +649,7 @@ void registerReadPdf(Client* client)
             }
         }
         return result;
-    });
+    }
 }
 
 #endif

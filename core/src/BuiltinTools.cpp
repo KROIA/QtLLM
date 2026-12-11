@@ -761,12 +761,30 @@ void registerFileAttachments(Client* client)
         resolved["path"] = path;
         if (info.isDir())
             return listDirectoryWork(resolved);
+        QFile file(path);
+        const QByteArray head = file.open(QIODevice::ReadOnly) ? file.read(1024) : QByteArray();
+        // Before the picture check: Qt Pdf's image plugin loads a PDF as a
+        // picture of its first page.
+        if (head.startsWith("%PDF")) {
+#if QTLLM_HAS_PDF_READ
+            return readPdfWork(path, resolved);
+#else
+            return toolOk({{"path", path}, {"size", static_cast<double>(info.size())}, {"binary", true},
+                           {"note", "PDF file: text extraction is not available in this build "
+                                    "(QtLLM without the Qt Pdf module). Ask the user to paste the text "
+                                    "or attach screenshots of the pages."}});
+#endif
+        }
         // Pictures go to the model as images (protocol layer), not as bytes.
         const QImage image(path);
         if (!image.isNull())
             return toolImage(image, {{"path", path},
                                      {"width", image.width()},
                                      {"height", image.height()}});
+        // Other binary content would reach the model as scrambled text.
+        if (head.contains('\0'))
+            return toolOk({{"path", path}, {"size", static_cast<double>(info.size())}, {"binary", true},
+                           {"note", "binary file: its content cannot be shown as text"}});
         return readTextFileWork(resolved);
     });
 }

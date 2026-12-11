@@ -306,6 +306,13 @@ private:
         TEST_COMPARE(refused["message"].toString(), QString("path is not an attachment"));
 
         QtLLM::BuiltinTools::allowAttachedPath(&client, tmp.path());
+
+        // read_attachment on a PDF gives its page text too, not raw bytes.
+        QtLLM::BuiltinTools::registerTool(&client, QtLLM::BuiltinTool::FileAttachments);
+        const QJsonObject viaAttachment = call(client, "read_attachment", {{"path", pdf}});
+        TEST_COMPARE(viaAttachment["pageCount"].toInt(), 2);
+        TEST_ASSERT(!viaAttachment.contains("content"));
+
         const QJsonObject result = call(client, "read_pdf", {{"path", pdf}});
         TEST_COMPARE(result["status"].toString(), QString("ok"));
         TEST_COMPARE(result["pageCount"].toInt(), 2);

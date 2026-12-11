@@ -40,6 +40,9 @@ void registerCreatePdf(Client* client, ChatDockWidget* chat);
 void registerZip(Client* client, ChatDockWidget* chat);
 #if QTLLM_HAS_PDF_READ
 void registerReadPdf(Client* client);
+// read_pdf's work on an already granted, canonical path; read_attachment
+// uses it for PDFs too.
+QJsonObject readPdfWork(const QString& path, const QJsonObject& args);
 #endif
 #endif
 

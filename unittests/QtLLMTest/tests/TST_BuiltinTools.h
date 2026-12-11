@@ -48,6 +48,7 @@ public:
         ADD_TEST(TST_BuiltinTools::testCancelHookOnPlainCallTool);
         ADD_TEST(TST_BuiltinTools::testAttachmentGrantedFileReads);
         ADD_TEST(TST_BuiltinTools::testAttachmentPictureReturnsImage);
+        ADD_TEST(TST_BuiltinTools::testAttachmentBinaryNotAsText);
         ADD_TEST(TST_BuiltinTools::testAttachmentGrantedFolderListsAndReads);
         ADD_TEST(TST_BuiltinTools::testAttachmentUngrantedFileRefused);
         ADD_TEST(TST_BuiltinTools::testAttachmentPrefixAndDotDotRefused);
@@ -298,6 +299,33 @@ private:
         TEST_COMPARE(result["status"].toString(), QString("ok"));
         TEST_COMPARE(result["content"].toString(), QString("hello attachment"));
         TEST_ASSERT(!result["truncated"].toBool());
+    }
+
+    TEST_FUNCTION(testAttachmentBinaryNotAsText)
+    {
+        TEST_START;
+
+        QTemporaryDir tmp;
+        TEST_ASSERT(tmp.isValid());
+        const QString binary = tmp.path() + "/data.bin";
+        writeFile(binary, QByteArray("ab\0\1\2cd", 7));
+
+        QtLLM::Client client("fake_key");
+        QtLLM::BuiltinTools::registerTool(&client, QtLLM::BuiltinTool::FileAttachments);
+        QtLLM::BuiltinTools::allowAttachedPath(&client, tmp.path());
+
+        const QJsonObject result = readAttachment(client, {{"path", binary}});
+        TEST_COMPARE(result["status"].toString(), QString("ok"));
+        TEST_ASSERT(result["binary"].toBool());
+        TEST_ASSERT(!result.contains("content"));
+#if !QTLLM_HAS_PDF_READ
+        // Without Qt Pdf a PDF is reported, not shown as scrambled bytes.
+        const QString pdf = tmp.path() + "/doc.pdf";
+        writeFile(pdf, "%PDF-1.4\nstream compressed");
+        const QJsonObject pdfResult = readAttachment(client, {{"path", pdf}});
+        TEST_ASSERT(pdfResult["binary"].toBool());
+        TEST_ASSERT(pdfResult["note"].toString().contains("PDF"));
+#endif
     }
 
     TEST_FUNCTION(testAttachmentPictureReturnsImage)

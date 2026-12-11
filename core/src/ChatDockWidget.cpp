@@ -1193,8 +1193,10 @@ namespace QtLLM
             if (!url.isLocalFile())
                 continue;
             const QString path = url.toLocalFile();
-            // Null for anything that is not a picture, folders included.
-            const QImage image = asPictures ? QImage(path) : QImage();
+            // Null for anything that is not a picture, folders included. A PDF
+            // stays a file: Qt Pdf's image plugin would load it as page 1.
+            const QImage image = asPictures && QImageReader::imageFormat(path) != "pdf"
+                ? QImage(path) : QImage();
             if (!image.isNull())
                 images.append(image);
             else
