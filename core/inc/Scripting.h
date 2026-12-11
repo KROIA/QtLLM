@@ -159,12 +159,19 @@ public:
     void setReadOnly(bool readOnly);
     bool isReadOnly() const { return m_readOnly; }
 
-    // A declined consent of an exposed tool stops the model's run that made
-    // the call (run_script), as stop() does; its result and script_status
-    // then carry reason "consent_denied". Default false: the script goes on
-    // and sees the failed call.
+    // A declined consent of an exposed tool stops the run that made the call,
+    // as stop() does. The model's run (run_script) then carries reason
+    // "consent_denied" in its result and script_status, a run of run() below
+    // in the result its callback gets. Default false: the script goes on and
+    // sees the failed call.
     void setStopRunOnConsentDenied(bool stopRun);
     bool stopRunOnConsentDenied() const { return m_stopOnConsentDenied; }
+
+    // ScriptEngine::run(), with the callback's result carrying the "reason"
+    // a run stopped by this object has (setStopRunOnConsentDenied). Hides the
+    // base function: called through a ScriptEngine pointer, the result has no
+    // reason, nor does runFinished's.
+    RunId run(const QString& code, const RunOptions& options = RunOptions(), RunCallback done = nullptr);
 
 private:
     void stopForConsent(RunId run);
@@ -195,6 +202,7 @@ private:
     bool                 m_readOnly = false;
     bool                 m_stopOnConsentDenied = false;
     QHash<RunId, QString> m_stopReasons;        // model runs stopped by Scripting itself
+    QSet<RunId>          m_appRuns;             // started through run(), until their callback
 
     // The model's runs. requestRun() does not say which run it started; the
     // one run_script waits for is m_pending until runStarted names it.

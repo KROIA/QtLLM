@@ -318,14 +318,36 @@ void Scripting::setStopRunOnConsentDenied(bool stopRun)
     m_stopOnConsentDenied = stopRun;
 }
 
-// A declined consent ends the model's run, with the reason on record.
+// A declined consent ends the run, with the reason on record for the model's
+// runs and those of run().
 void Scripting::stopForConsent(RunId run)
 {
     if (!m_stopOnConsentDenied || !run)
         return;
-    if (m_live.contains(run))
+    if (m_live.contains(run) || m_appRuns.contains(run))
         m_stopReasons.insert(run, QStringLiteral("consent_denied"));
     stop(run);
+}
+
+Scripting::RunId Scripting::run(const QString& code, const RunOptions& options, RunCallback done)
+{
+    const QPointer<Scripting> self(this);
+    // Set once run() returns; only an "unavailable" callback comes earlier, with no run to look up.
+    const QSharedPointer<RunId> id = QSharedPointer<RunId>::create(0);
+    *id = ScriptEngine::run(code, options, [self, id, done](const QJsonObject& result) {
+        QJsonObject reported = result;
+        if (self && *id) {
+            self->m_appRuns.remove(*id);
+            const QString reason = self->m_stopReasons.take(*id);
+            if (!reason.isEmpty())
+                reported["reason"] = reason;
+        }
+        if (done)
+            done(reported);
+    });
+    if (*id)
+        m_appRuns.insert(*id);
+    return *id;
 }
 
 // ------------------------------------------------------------ llm.ask / llm.choose

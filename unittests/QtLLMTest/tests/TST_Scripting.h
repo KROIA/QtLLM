@@ -56,6 +56,7 @@ public:
         ADD_TEST(TST_Scripting::testExposedTools);
         ADD_TEST(TST_Scripting::testExposedToolConsentDeniedReason);
         ADD_TEST(TST_Scripting::testStopRunOnConsentDenied);
+        ADD_TEST(TST_Scripting::testStopAppRunOnConsentDenied);
         ADD_TEST(TST_Scripting::testCallingRunInNestedEventLoop);
         ADD_TEST(TST_Scripting::testToolResultFilter);
         ADD_TEST(TST_Scripting::testCompletionIsCancelled);
@@ -947,6 +948,34 @@ private:
         }
     }
 
+    // QL-54: a run the app started gets the reason in its callback's result too.
+    TEST_FUNCTION(testStopAppRunOnConsentDenied)
+    {
+        TEST_START;
+
+        FakeApi api;
+        QtLLM::Client client("key", api.url());
+        client.setToolConsentHandler([](const QString&, const QJsonObject&) { return false; });
+        int calls = 0;
+        QtLLM::Tool tool;
+        tool.setName("a").setDescription("Needs consent.").setGroup("App");
+        client.registerTool(tool, [&](const QJsonObject&) {
+            ++calls;
+            return QtLLM::toolOk();
+        });
+        QtLLM::Scripting scripting(&client);
+        scripting.exposeToolGroup("App");
+        scripting.setStopRunOnConsentDenied(true);
+
+        const QJsonObject result = runScript(scripting, "try { tools.a(); } catch (e) {}\nreturn 1;");
+        TEST_COMPARE(calls, 0);
+        TEST_ASSERT(result["status"].toString() != QString("ok"));
+        TEST_COMPARE(result["reason"].toString(), QString("consent_denied"));
+        // A run without a declined call carries no reason.
+        scripting.setStopRunOnConsentDenied(false);
+        TEST_ASSERT(!runScript(scripting, "return 1;").contains("reason"));
+    }
+
     // A handler waiting in a nested event loop: what that loop runs is not
     // called by it, and a run started from there sees its own id.
     TEST_FUNCTION(testCallingRunInNestedEventLoop)
@@ -1479,14 +1508,16 @@ private:
         QtLLM::Scripting::Limits limits = scripting.limits();
         TEST_COMPARE(limits.maxMemoryMb, 0);
         limits.maxMemoryMb = 64;
-        limits.timeoutMs = 20000;
+        limits.timeoutMs = 9000;     // below runScript's 10 s wait: a missed watch fails with a message
         scripting.setLimits(limits);
 
-        // About 800 KB per round, slowed down so that the 50 ms check keeps up.
+        // QL-73: 8 MB strings (one allocation each, no GC-bound array growth)
+        // up to 4x the limit, then held while the 50 ms watch catches up.
         QElapsedTimer timer;
         timer.start();
         const QJsonObject result = runScript(scripting,
-            "const keep = [];\nfor (;;) {\n    keep.push(new Array(100000).fill(1.5));\n    sleep(5);\n}");
+            "const keep = [];\nfor (let i = 0; i < 32; i++) {\n    keep.push('x'.repeat(4194304) + i);\n    sleep(5);\n}\n"
+            "for (;;)\n    sleep(10);");
         TEST_COMPARE(result["phase"].toString(), QString("limit"));
         TEST_ASSERT(result["message"].toString().contains("64 MB of memory"));
         TEST_ASSERT(timer.elapsed() < 10000);
