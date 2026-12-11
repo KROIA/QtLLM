@@ -5,6 +5,7 @@
 #include "tests/TST_ToolInfra.h"
 #include "tests/TST_InterviewTool.h"
 #include "tests/TST_BuiltinTools.h"
+#include "tests/TST_FileToolbox.h"
 #include "tests/TST_Pricing.h"
 #include "tests/TST_DataDirectory.h"
 #include "tests/TST_ClaudeProtocol.h"

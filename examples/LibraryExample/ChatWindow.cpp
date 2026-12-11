@@ -859,7 +859,13 @@ void ChatWindow::registerTools()
           // read_attachment: files and folders dropped into the chat input.
           QtLLM::BuiltinTool::FileAttachments,
           // create_output_file: files the model creates, with a Save button in the chat.
-          QtLLM::BuiltinTool::FileOutput },
+          QtLLM::BuiltinTool::FileOutput,
+          // File toolbox (build option QTLLM_TOOLBOX_FILES): left out with a
+          // warning when this build of the library has no toolbox / no QtPdf.
+          QtLLM::BuiltinTool::ImageConvert,
+          QtLLM::BuiltinTool::CreatePdf,
+          QtLLM::BuiltinTool::Zip,
+          QtLLM::BuiltinTool::ReadPdf },
         { m_chatDock, this });
 
     // Lets the assistant look at this window, operate it and point things out

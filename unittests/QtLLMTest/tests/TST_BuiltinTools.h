@@ -113,9 +113,11 @@ private:
         QtLLM::Client client("fake_key");
         QtLLM::BuiltinTools::registerTools(&client, QtLLM::BuiltinTools::allTools());
 
-        // RepeatingTask registers 3 tools (start/cancel/list) -> +2
+        // RepeatingTask registers 3 tools (start/cancel/list) -> +2,
+        // Zip two (read/create) -> +1 when the file toolbox is built.
         const QStringList names = client.toolNames();
-        TEST_COMPARE(names.size(), QtLLM::BuiltinTools::allTools().size() + 2);
+        const int extra = 2 + (QtLLM::BuiltinTools::isAvailable(QtLLM::BuiltinTool::Zip) ? 1 : 0);
+        TEST_COMPARE(names.size(), QtLLM::BuiltinTools::allTools().size() + extra);
         for (QtLLM::BuiltinTool tool : QtLLM::BuiltinTools::allTools())
             TEST_ASSERT(names.contains(QtLLM::BuiltinTools::toolName(tool)));
         TEST_ASSERT(names.contains("cancel_repeating_task"));

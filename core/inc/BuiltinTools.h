@@ -40,6 +40,13 @@ enum class BuiltinTool
     FileOutput,       // registers create_output_file: the model creates a file
                       // (temporary folder) that shows up in the chat with a
                       // preview and a Save button; needs Context::chat
+    // File toolbox (build option QTLLM_TOOLBOX_FILES, see isAvailable()).
+    // Inputs must be attached (allowAttachedPath), results are output files
+    // in the chat; all need Context::chat except read_zip.
+    ImageConvert,     // convert_image: format, resize, crop, rotate
+    CreatePdf,        // create_pdf: Markdown or HTML to PDF
+    Zip,              // registers read_zip and create_zip
+    ReadPdf,          // read_pdf: needs QtPdf at build time (not implemented yet)
 };
 
 // Registrar for the built-in tools:
@@ -91,9 +98,14 @@ public:
     // Model-facing tool name for an enum value, e.g. "file_dialog".
     static QString toolName(BuiltinTool tool);
 
-    // All enum values, in declaration order. Basis for settings UIs that
-    // offer every built-in tool as a checkbox.
+    // All available enum values, in declaration order. Basis for settings
+    // UIs that offer every built-in tool as a checkbox.
     static QList<BuiltinTool> allTools();
+
+    // False for tools this build of the library leaves out: the file toolbox
+    // (QTLLM_TOOLBOX_FILES=OFF) and ReadPdf without QtPdf. allTools() skips
+    // them and registerTool() registers nothing for them.
+    static bool isAvailable(BuiltinTool tool);
 
     // Grants read_attachment access to `path` (a file, or a folder with
     // everything inside it). Missing paths are ignored. The ChatDockWidget

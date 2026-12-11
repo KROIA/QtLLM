@@ -1,6 +1,7 @@
 #include "BuiltinTools.h"
 #include "Client.h"
 #include "ChatDockWidget.h"
+#include "FileToolbox.h"
 #include "InterviewTool.h"
 #include "Tool.h"
 #include "ToolResult.h"
@@ -32,6 +33,8 @@
 
 namespace QtLLM
 {
+
+using namespace Internal;
 
 namespace
 {
@@ -530,6 +533,11 @@ QJsonObject listDirectoryWork(const QJsonObject& args)
     return toolOk(payload);
 }
 
+} // namespace
+
+namespace Internal
+{
+
 QJsonObject readTextFileWork(const QJsonObject& args)
 {
     const QString path = args["path"].toString();
@@ -559,6 +567,11 @@ QJsonObject readTextFileWork(const QJsonObject& args)
         payload["nextOffset"] = static_cast<double>(next);
     return toolOk(payload);
 }
+
+} // namespace Internal
+
+namespace
+{
 
 void registerListDirectory(Client* client, QWidget* dialogParent, bool confirm)
 {
@@ -621,7 +634,11 @@ void registerReadTextFile(Client* client, QWidget* dialogParent, bool confirm)
 
 const char* const kAttachedPathsProperty = "qtllm_attachedPaths";
 
-// True when `path` (canonical) is a granted path or lies inside one.
+} // namespace
+
+namespace Internal
+{
+
 bool isAttachedPath(const Client* client, const QString& path)
 {
 #ifdef Q_OS_WIN
@@ -640,6 +657,64 @@ bool isAttachedPath(const Client* client, const QString& path)
     }
     return false;
 }
+
+QString outputFileName(const QString& requested, const QString& fallback)
+{
+    // Only the name: "../../evil.txt" must not leave the output folder.
+    const QString name = QFileInfo(requested).fileName();
+    if (name.isEmpty() || name == QLatin1String(".") || name == QLatin1String(".."))
+        return fallback;
+    return name;
+}
+
+QJsonObject decodeFileContent(const QString& content, const QString& encoding, QByteArray& data)
+{
+    if (encoding == QLatin1String("text")) {
+        data = content.toUtf8();
+    } else if (encoding == QLatin1String("base64")) {
+#if QT_VERSION >= QT_VERSION_CHECK(5, 15, 0)
+        const QByteArray::FromBase64Result decoded = QByteArray::fromBase64Encoding(
+            content.toLatin1(), QByteArray::AbortOnBase64DecodingErrors);
+        if (!decoded)
+            return toolError("content is not valid base64");
+        data = decoded.decoded;
+#else
+        data = QByteArray::fromBase64(content.toLatin1());
+        if (data.isEmpty() && !content.isEmpty())
+            return toolError("content is not valid base64");
+#endif
+    } else {
+        return toolError("invalid value for 'encoding'",
+                         {{"allowed_values", QJsonArray{"text", "base64"}}});
+    }
+    return QJsonObject();
+}
+
+QJsonObject writeOutputFile(Client* client, ChatDockWidget* chat, const QString& name, const QByteArray& data)
+{
+    // Removed at exit; one numbered folder per file, so names never collide.
+    static QTemporaryDir outputDir;
+    static int fileCount = 0;
+    const QString folder = QString::number(++fileCount);
+    if (!outputDir.isValid() || !QDir(outputDir.path()).mkpath(folder))
+        return toolError("cannot create the output folder");
+    const QString path = outputDir.path() + QLatin1Char('/') + folder + QLatin1Char('/') + name;
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size())
+        return toolError(QString("cannot write file: %1").arg(file.errorString()),
+                         {{"name", name}});
+    file.close();
+
+    BuiltinTools::allowAttachedPath(client, path);
+    if (chat)
+        chat->addOutputFile(path);
+    return toolOk({{"path", path}, {"size", static_cast<double>(data.size())}});
+}
+
+} // namespace Internal
+
+namespace
+{
 
 void registerFileAttachments(Client* client)
 {
@@ -719,49 +794,13 @@ void registerFileOutput(Client* client, ChatDockWidget* chat)
         if (!chatGuard)
             return toolError("chat widget no longer available");
 
-        // Only the name: "../../evil.txt" must not leave the output folder.
-        QString name = QFileInfo(args["name"].toString()).fileName();
-        if (name.isEmpty() || name == QLatin1String(".") || name == QLatin1String(".."))
-            name = QStringLiteral("output.txt");
-
-        const QString encoding = args.value("encoding").toString(QStringLiteral("text"));
-        const QString content = args["content"].toString();
         QByteArray data;
-        if (encoding == QLatin1String("text")) {
-            data = content.toUtf8();
-        } else if (encoding == QLatin1String("base64")) {
-#if QT_VERSION >= QT_VERSION_CHECK(5, 15, 0)
-            const QByteArray::FromBase64Result decoded = QByteArray::fromBase64Encoding(
-                content.toLatin1(), QByteArray::AbortOnBase64DecodingErrors);
-            if (!decoded)
-                return toolError("content is not valid base64");
-            data = decoded.decoded;
-#else
-            data = QByteArray::fromBase64(content.toLatin1());
-            if (data.isEmpty() && !content.isEmpty())
-                return toolError("content is not valid base64");
-#endif
-        } else {
-            return toolError("invalid value for 'encoding'",
-                             {{"allowed_values", QJsonArray{"text", "base64"}}});
-        }
-
-        // Removed at exit; one numbered folder per file, so names never collide.
-        static QTemporaryDir outputDir;
-        static int fileCount = 0;
-        const QString folder = QString::number(++fileCount);
-        if (!outputDir.isValid() || !QDir(outputDir.path()).mkpath(folder))
-            return toolError("cannot create the output folder");
-        const QString path = outputDir.path() + QLatin1Char('/') + folder + QLatin1Char('/') + name;
-        QFile file(path);
-        if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size())
-            return toolError(QString("cannot write file: %1").arg(file.errorString()),
-                             {{"name", name}});
-        file.close();
-
-        BuiltinTools::allowAttachedPath(clientGuard, path);
-        chatGuard->addOutputFile(path);
-        return toolOk({{"path", path}, {"size", static_cast<double>(data.size())}});
+        const QJsonObject error = decodeFileContent(args["content"].toString(),
+            args.value("encoding").toString(QStringLiteral("text")), data);
+        if (!error.isEmpty())
+            return error;
+        return writeOutputFile(clientGuard, chatGuard,
+                               outputFileName(args["name"].toString(), QStringLiteral("output.txt")), data);
     });
 }
 
@@ -1005,6 +1044,10 @@ void BuiltinTools::registerTool(Client* client, BuiltinTool tool,
 {
     if (!client)
         return;
+    if (!isAvailable(tool)) {
+        qWarning("QtLLM::BuiltinTools: %s is not available in this build", qPrintable(toolName(tool)));
+        return;
+    }
 
     switch (tool) {
     case BuiltinTool::AskUserQuestion:
@@ -1058,6 +1101,23 @@ void BuiltinTools::registerTool(Client* client, BuiltinTool tool,
     case BuiltinTool::FileOutput:
         registerFileOutput(client, context.chat);
         break;
+#if QTLLM_HAS_FILE_TOOLBOX
+    case BuiltinTool::ImageConvert:
+        registerImageConvert(client, context.chat);
+        break;
+    case BuiltinTool::CreatePdf:
+        registerCreatePdf(client, context.chat);
+        break;
+    case BuiltinTool::Zip:
+        registerZip(client, context.chat);
+        break;
+#else
+    case BuiltinTool::ImageConvert:
+    case BuiltinTool::CreatePdf:
+    case BuiltinTool::Zip:
+#endif
+    case BuiltinTool::ReadPdf:   // not implemented yet; isAvailable() is false
+        break;
     }
 }
 
@@ -1088,13 +1148,18 @@ QString BuiltinTools::toolName(BuiltinTool tool)
     case BuiltinTool::RepeatingTask:   return QStringLiteral("start_repeating_task");
     case BuiltinTool::FileAttachments: return QStringLiteral("read_attachment");
     case BuiltinTool::FileOutput:      return QStringLiteral("create_output_file");
+    case BuiltinTool::ImageConvert:    return QStringLiteral("convert_image");
+    case BuiltinTool::CreatePdf:       return QStringLiteral("create_pdf");
+    // Registers create_zip as well.
+    case BuiltinTool::Zip:             return QStringLiteral("read_zip");
+    case BuiltinTool::ReadPdf:         return QStringLiteral("read_pdf");
     }
     return QString();
 }
 
 QList<BuiltinTool> BuiltinTools::allTools()
 {
-    return {BuiltinTool::AskUserQuestion,
+    QList<BuiltinTool> all{BuiltinTool::AskUserQuestion,
             BuiltinTool::FileDialog,
             BuiltinTool::MessageBox,
             BuiltinTool::ColorPicker,
@@ -1109,7 +1174,32 @@ QList<BuiltinTool> BuiltinTools::allTools()
             BuiltinTool::WriteTextFile,
             BuiltinTool::RepeatingTask,
             BuiltinTool::FileAttachments,
-            BuiltinTool::FileOutput};
+            BuiltinTool::FileOutput,
+            BuiltinTool::ImageConvert,
+            BuiltinTool::CreatePdf,
+            BuiltinTool::Zip,
+            BuiltinTool::ReadPdf};
+    QList<BuiltinTool> available;
+    for (BuiltinTool tool : all) {
+        if (isAvailable(tool))
+            available.append(tool);
+    }
+    return available;
+}
+
+bool BuiltinTools::isAvailable(BuiltinTool tool)
+{
+    switch (tool) {
+    case BuiltinTool::ImageConvert:
+    case BuiltinTool::CreatePdf:
+    case BuiltinTool::Zip:
+        return QTLLM_HAS_FILE_TOOLBOX != 0;
+    case BuiltinTool::ReadPdf:
+        // ponytail: read_pdf is not written yet; check QTLLM_HAS_PDF_READ here once it is.
+        return false;
+    default:
+        return true;
+    }
 }
 
 void BuiltinTools::allowAttachedPath(Client* client, const QString& path)
