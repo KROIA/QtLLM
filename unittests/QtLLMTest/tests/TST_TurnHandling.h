@@ -51,6 +51,8 @@ public:
         ADD_TEST(TST_TurnHandling::testDropOldestKeepsToolRoundsWhole);
         ADD_TEST(TST_TurnHandling::testToolsDoNotRunWhileSummarizing);
         ADD_TEST(TST_TurnHandling::testFailedCompactionLeavesConversationAlone);
+        ADD_TEST(TST_TurnHandling::testFailedTurnKeepsQueuedPrompt);
+        ADD_TEST(TST_TurnHandling::testFailedToolTurnKeepsQueuedPrompt);
         ADD_TEST(TST_TurnHandling::testAsyncToolAnswersLater);
         ADD_TEST(TST_TurnHandling::testAsyncResultsKeepCallOrder);
         ADD_TEST(TST_TurnHandling::testAsyncToolTimesOut);
@@ -814,6 +816,58 @@ private:
         TEST_ASSERT(api.messageBodies.value(2).contains("not available while the conversation is being summarized"));
         TEST_ASSERT(client.exportConversation()["messages"].toArray().first().toObject()["content"]
                         .toString().contains("SUMMARY-AFTER-REFUSAL"));
+    }
+
+    static QByteArray errorReply()
+    {
+        return "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"nope\"}}";
+    }
+
+    static QStringList contents(const QJsonArray& history)
+    {
+        QStringList list;
+        for (const QJsonValue& entry : history)
+            list.append(entry.toObject()["content"].toString());
+        return list;
+    }
+
+    // QL-75: a failing turn drops its own prompt, not the one queued behind it.
+    TEST_FUNCTION(testFailedTurnKeepsQueuedPrompt)
+    {
+        TEST_START;
+
+        FakeApi api;
+        api.replies.enqueue(errorReply());
+        api.replies.enqueue(FakeApi::textReply("answer B"));
+        QtLLM::Client client("key", api.url());
+        int errors = 0, responses = 0;
+        QObject::connect(&client, &QtLLM::Client::errorOccurred, [&](const QString&) { ++errors; });
+        QObject::connect(&client, &QtLLM::Client::responseReady, [&](const QString&) { ++responses; });
+        client.sendPrompt("A");
+        client.sendPrompt("B");
+        TEST_ASSERT(spinUntil([&]() { return errors == 1 && responses == 1; }));
+        TEST_COMPARE(contents(client.conversationHistory()), (QStringList{"B", "answer B"}));
+    }
+
+    // QL-75: a failing tool-completion turn has no prompt to drop.
+    TEST_FUNCTION(testFailedToolTurnKeepsQueuedPrompt)
+    {
+        TEST_START;
+
+        FakeApi api;
+        api.replies.enqueue(errorReply());
+        api.replies.enqueue(FakeApi::textReply("answer B"));
+        QtLLM::Client client("key", api.url());
+        QtLLM::Tool tool;
+        tool.setName("job").setDescription("job");
+        client.registerTool(tool, [](const QJsonObject&) { return QtLLM::toolOk({}); });
+        int errors = 0, responses = 0;
+        QObject::connect(&client, &QtLLM::Client::errorOccurred, [&](const QString&) { ++errors; });
+        QObject::connect(&client, &QtLLM::Client::responseReady, [&](const QString&) { ++responses; });
+        client.sendToolMessage("job", QJsonObject{{"done", true}});
+        client.sendPrompt("B");
+        TEST_ASSERT(spinUntil([&]() { return errors == 1 && responses == 1; }));
+        TEST_COMPARE(contents(client.conversationHistory()), (QStringList{"B", "answer B"}));
     }
 
     TEST_FUNCTION(testFailedCompactionLeavesConversationAlone)

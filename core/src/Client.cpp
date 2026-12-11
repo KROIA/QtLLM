@@ -509,16 +509,18 @@ void Client::onProtocolError(const QString& errorMessage)
     }
     if (m_turnsInFlight == 0)
         return;   // a turn that was cancelled
+    m_turnText.clear();     // a cancel of the next turn must not keep this one's text
     --m_turnsInFlight;
-    if (!m_turnAddedHistory.isEmpty())
-        m_turnAddedHistory.removeFirst();
+    const bool addedHistory = m_turnAddedHistory.isEmpty() || m_turnAddedHistory.takeFirst();
     updateBusy();
 
     // The turn that triggered this error never got an assistant reply - drop
-    // the dangling user message so this (separate, simplified) history copy
-    // stays consistent with the protocol's own rollback.
-    if (!m_history.isEmpty() && m_history.last().toObject()["role"].toString() == "user")
-        m_history.removeAt(m_history.size() - 1);
+    // its user message so this (separate, simplified) history copy stays
+    // consistent with the protocol's own rollback. Prompts queued behind it
+    // come after it; a tool-completion turn has none.
+    const int index = m_history.size() - 1 - int(m_turnAddedHistory.count(true));
+    if (addedHistory && index >= 0 && m_history[index].toObject()["role"].toString() == "user")
+        m_history.removeAt(index);
 
     failPrompt(errorMessage);
     emit contextChanged();
