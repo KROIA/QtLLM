@@ -24,6 +24,11 @@
 #include <QDir>
 #include <QFileIconProvider>
 #include <QFileInfo>
+#include <QImageReader>
+#include <QDesktopServices>
+#include <QFontDatabase>
+#include <QMouseEvent>
+#include <QCoreApplication>
 #include "BuiltinTools.h"
 #include "Client.h"
 #include "TranslationsInternal.h"
@@ -101,27 +106,95 @@ namespace QtLLM
         return attachments;
     }
 
-    // Icon + file name, the full path as tooltip.
+    // Double click opens the file with its default application.
+    class AttachmentChip : public QFrame
+    {
+    public:
+        AttachmentChip(const QString& path, QWidget* parent) : QFrame(parent), m_path(path) {}
+    protected:
+        void mouseDoubleClickEvent(QMouseEvent* event) override
+        {
+            QDesktopServices::openUrl(QUrl::fromLocalFile(m_path));
+            event->accept();
+        }
+    private:
+        QString m_path;
+    };
+
+    // The first lines of a text file, a few characters each; empty for
+    // binary files (a NUL byte in the start) and unreadable ones.
+    static QString textPeek(const QString& path)
+    {
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly))
+            return QString();
+        const QByteArray head = file.read(512);
+        if (head.isEmpty() || head.contains('\0'))
+            return QString();
+        QStringList lines = QString::fromUtf8(head).split(QLatin1Char('\n'));
+        lines = lines.mid(0, 3);
+        for (QString& line : lines) {
+            line = line.trimmed();
+            if (line.size() > 10)
+                line = line.left(10) + QChar(0x2026);
+        }
+        return lines.join(QLatin1Char('\n')).trimmed();
+    }
+
+    // Preview (picture thumbnail or the first lines of a text file) above
+    // icon + file name; the full path as tooltip.
     static QWidget* createAttachmentChip(const QString& kind, const QString& path, QWidget* parent)
     {
-        auto* chip = new QFrame(parent);
+        auto* chip = new AttachmentChip(path, parent);
         chip->setObjectName("qtllm_attachmentChip");
         chip->setFrameShape(QFrame::StyledPanel);
-        chip->setToolTip(QDir::toNativeSeparators(path));
-        auto* layout = new QHBoxLayout(chip);
-        layout->setContentsMargins(4, 2, 4, 2);
-        layout->setSpacing(4);
+        chip->setToolTip(QDir::toNativeSeparators(path) + QLatin1Char('\n')
+                         + QCoreApplication::translate("QtLLM::ChatDockWidget", "Double-click to open"));
+        auto* column = new QVBoxLayout(chip);
+        column->setContentsMargins(4, 2, 4, 2);
+        column->setSpacing(2);
 
         // A loaded conversation may name paths that are gone by now.
         const QFileInfo info(path);
+        if (info.isFile()) {
+            QImageReader reader(path);
+            const QSize size = reader.size();
+            if (reader.canRead() && size.isValid() && size.height() > 0) {
+                // Decoded at thumbnail size: a big photo is not loaded whole.
+                const int h = qMin(64, size.height());
+                reader.setScaledSize(QSize(qMax(1, qMin(160, size.width() * h / size.height())), h));
+                const QImage thumb = reader.read();
+                if (!thumb.isNull()) {
+                    auto* preview = new QLabel(chip);
+                    preview->setPixmap(QPixmap::fromImage(thumb));
+                    column->addWidget(preview, 0, Qt::AlignHCenter);
+                }
+            } else {
+                const QString peek = textPeek(path);
+                if (!peek.isEmpty()) {
+                    auto* preview = new QLabel(peek, chip);
+                    preview->setTextFormat(Qt::PlainText);
+                    QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+                    mono.setPointSizeF(qMax(6.0, preview->font().pointSizeF() - 1));
+                    preview->setFont(mono);
+                    preview->setStyleSheet("background-color: white; color: #444; padding: 2px;");
+                    column->addWidget(preview);
+                }
+            }
+        }
+
+        auto* row = new QHBoxLayout();
+        row->setSpacing(4);
         QFileIconProvider provider;
         const QIcon icon = info.exists()
             ? provider.icon(info)
             : provider.icon(kind == QLatin1String("folder") ? QFileIconProvider::Folder : QFileIconProvider::File);
         auto* iconLabel = new QLabel(chip);
         iconLabel->setPixmap(icon.pixmap(16, 16));
-        layout->addWidget(iconLabel);
-        layout->addWidget(new QLabel(info.fileName().isEmpty() ? path : info.fileName(), chip));
+        row->addWidget(iconLabel);
+        row->addWidget(new QLabel(info.fileName().isEmpty() ? path : info.fileName(), chip));
+        row->addStretch();
+        column->addLayout(row);
         return chip;
     }
 
