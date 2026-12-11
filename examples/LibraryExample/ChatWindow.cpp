@@ -855,7 +855,9 @@ void ChatWindow::registerTools()
           QtLLM::BuiltinTool::WriteTextFile,
           // Registers start/cancel/list_repeating_task(s) — periodic local
           // chat/status output without token cost.
-          QtLLM::BuiltinTool::RepeatingTask },
+          QtLLM::BuiltinTool::RepeatingTask,
+          // read_attachment: files and folders dropped into the chat input.
+          QtLLM::BuiltinTool::FileAttachments },
         { m_chatDock, this });
 
     // Lets the assistant look at this window, operate it and point things out

@@ -493,6 +493,71 @@ void registerFilesystemTool(Client* client, Tool tool, QWidget* dialogParent, bo
     });
 }
 
+QJsonObject listDirectoryWork(const QJsonObject& args)
+{
+    QDir dir(args["path"].toString());
+    if (!dir.exists())
+        return toolError("directory does not exist",
+                         {{"path", args["path"].toString()}});
+
+    QStringList nameFilters;
+    const QString filter = args.value("nameFilter").toString();
+    if (!filter.isEmpty())
+        nameFilters << filter;
+
+    const QFileInfoList infos = dir.entryInfoList(
+        nameFilters, QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot,
+        QDir::DirsFirst | QDir::Name);
+
+    const int offset = qMax(0, args.value("offset").toInt(0));
+    const int limit  = qBound(1, args.value("limit").toInt(200), 500);
+    QJsonArray entries;
+    for (int i = offset; i < infos.size() && entries.size() < limit; ++i) {
+        const QFileInfo& info = infos[i];
+        entries.append(QJsonObject{
+            {"name", info.fileName()},
+            {"type", info.isDir() ? "dir" : "file"},
+            {"size", static_cast<double>(info.size())}});
+    }
+    const int next = offset + entries.size();
+    QJsonObject payload{{"entries", entries},
+                        {"total", infos.size()},
+                        {"truncated", next < infos.size()}};
+    if (next < infos.size())
+        payload["nextOffset"] = next;
+    return toolOk(payload);
+}
+
+QJsonObject readTextFileWork(const QJsonObject& args)
+{
+    const QString path = args["path"].toString();
+    QFile file(path);
+    if (!file.exists())
+        return toolError("file does not exist", {{"path", path}});
+    if (!file.open(QIODevice::ReadOnly))
+        return toolError(QString("cannot open file: %1").arg(file.errorString()),
+                         {{"path", path}});
+
+    qint64 cap = args.value("maxBytes").toInt(16384);
+    // All three arguments must share one type: Qt 6 adds mixed-type qBound
+    // overloads, which make qBound<qint64>(int, qint64, int) ambiguous.
+    cap = qBound(qint64(1), cap, qint64(262144));
+    const qint64 offset = qBound(qint64(0), qint64(args.value("offset").toDouble(0)), file.size());
+
+    file.seek(offset);
+    // ponytail: a chunk boundary can split a multi-byte UTF-8 character
+    // (one replacement character at the seam); align to character
+    // boundaries if exact paging of non-ASCII text matters.
+    const QByteArray data = file.read(cap);
+    const qint64 next = offset + data.size();
+    QJsonObject payload{{"content", QString::fromUtf8(data)},
+                        {"size", static_cast<double>(file.size())},
+                        {"truncated", next < file.size()}};
+    if (next < file.size())
+        payload["nextOffset"] = static_cast<double>(next);
+    return toolOk(payload);
+}
+
 void registerListDirectory(Client* client, QWidget* dialogParent, bool confirm)
 {
     Tool tool;
@@ -517,39 +582,7 @@ void registerListDirectory(Client* client, QWidget* dialogParent, bool confirm)
         [](const QJsonObject& args) {
             return QCoreApplication::translate("QtLLM::BuiltinTools", "List directory:\n%1").arg(args["path"].toString());
         },
-        [](const QJsonObject& args) -> QJsonObject {
-        QDir dir(args["path"].toString());
-        if (!dir.exists())
-            return toolError("directory does not exist",
-                             {{"path", args["path"].toString()}});
-
-        QStringList nameFilters;
-        const QString filter = args.value("nameFilter").toString();
-        if (!filter.isEmpty())
-            nameFilters << filter;
-
-        const QFileInfoList infos = dir.entryInfoList(
-            nameFilters, QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot,
-            QDir::DirsFirst | QDir::Name);
-
-        const int offset = qMax(0, args.value("offset").toInt(0));
-        const int limit  = qBound(1, args.value("limit").toInt(200), 500);
-        QJsonArray entries;
-        for (int i = offset; i < infos.size() && entries.size() < limit; ++i) {
-            const QFileInfo& info = infos[i];
-            entries.append(QJsonObject{
-                {"name", info.fileName()},
-                {"type", info.isDir() ? "dir" : "file"},
-                {"size", static_cast<double>(info.size())}});
-        }
-        const int next = offset + entries.size();
-        QJsonObject payload{{"entries", entries},
-                            {"total", infos.size()},
-                            {"truncated", next < infos.size()}};
-        if (next < infos.size())
-            payload["nextOffset"] = next;
-        return toolOk(payload);
-    });
+        listDirectoryWork);
 }
 
 void registerReadTextFile(Client* client, QWidget* dialogParent, bool confirm)
@@ -579,33 +612,73 @@ void registerReadTextFile(Client* client, QWidget* dialogParent, bool confirm)
         [](const QJsonObject& args) {
             return QCoreApplication::translate("QtLLM::BuiltinTools", "Read file:\n%1").arg(args["path"].toString());
         },
-        [](const QJsonObject& args) -> QJsonObject {
-        const QString path = args["path"].toString();
-        QFile file(path);
-        if (!file.exists())
-            return toolError("file does not exist", {{"path", path}});
-        if (!file.open(QIODevice::ReadOnly))
-            return toolError(QString("cannot open file: %1").arg(file.errorString()),
-                             {{"path", path}});
+        readTextFileWork);
+}
 
-        qint64 cap = args.value("maxBytes").toInt(16384);
-        // All three arguments must share one type: Qt 6 adds mixed-type qBound
-        // overloads, which make qBound<qint64>(int, qint64, int) ambiguous.
-        cap = qBound(qint64(1), cap, qint64(262144));
-        const qint64 offset = qBound(qint64(0), qint64(args.value("offset").toDouble(0)), file.size());
+// ---------------------------------------------------------- FileAttachments
 
-        file.seek(offset);
-        // ponytail: a chunk boundary can split a multi-byte UTF-8 character
-        // (one replacement character at the seam); align to character
-        // boundaries if exact paging of non-ASCII text matters.
-        const QByteArray data = file.read(cap);
-        const qint64 next = offset + data.size();
-        QJsonObject payload{{"content", QString::fromUtf8(data)},
-                            {"size", static_cast<double>(file.size())},
-                            {"truncated", next < file.size()}};
-        if (next < file.size())
-            payload["nextOffset"] = static_cast<double>(next);
-        return toolOk(payload);
+const char* const kAttachedPathsProperty = "qtllm_attachedPaths";
+
+// True when `path` (canonical) is a granted path or lies inside one.
+bool isAttachedPath(const Client* client, const QString& path)
+{
+#ifdef Q_OS_WIN
+    const Qt::CaseSensitivity cs = Qt::CaseInsensitive;
+#else
+    const Qt::CaseSensitivity cs = Qt::CaseSensitive;
+#endif
+    const QStringList granted = client->property(kAttachedPathsProperty).toStringList();
+    for (const QString& grant : granted) {
+        if (path.compare(grant, cs) == 0)
+            return true;
+        // A root like "C:/" already ends in the separator.
+        const QString prefix = grant.endsWith(QLatin1Char('/')) ? grant : grant + QLatin1Char('/');
+        if (path.startsWith(prefix, cs))
+            return true;
+    }
+    return false;
+}
+
+void registerFileAttachments(Client* client)
+{
+    Tool tool;
+    tool.setName("read_attachment")
+        .setDescription(
+            "Read a file or list a folder the user attached to a message (the "
+            "<attachment kind=... path=.../> tags in their messages). Works only "
+            "on attached paths and on anything inside an attached folder. "
+            "Folders: returns name, type ('file'/'dir') and size per entry, "
+            "'limit' entries at a time (default 200); when 'truncated' is true, "
+            "call again with 'offset' set to 'nextOffset'. Files (UTF-8 text): "
+            "returns maxBytes at a time (default 16384, maximum 262144); when "
+            "'truncated' is true, call again with 'offset' set to 'nextOffset'. "
+            "Read only as much as the task needs - everything read stays in "
+            "the conversation.")
+        .setTitle(QT_TRANSLATE_NOOP("QtLLM::Tool", "Read attachment"))
+        .setGroup("Attachments")
+        .setStatusText("Reading attachment…")
+        .addParameter("path", "string",
+                      "Absolute path of an attached file or folder, or of an entry inside an attached folder.", true)
+        .addParameter("nameFilter", "string",
+                      "Folders only: wildcard filter for entry names, e.g. \"*.txt\".", false)
+        .addParameter("offset", "integer",
+                      "Folders: index of the first entry (default 0). Files: byte position to start reading at (default 0).", false)
+        .addParameter("limit", "integer",
+                      "Folders only: maximum number of entries (default 200, at most 500).", false)
+        .addParameter("maxBytes", "integer",
+                      "Files only: maximum number of bytes to return.", false)
+        .setMaxResultChars(0)
+        .setReadOnly(true);
+
+    QPointer<Client> guard(client);
+    client->registerTool(tool, [guard](const QJsonObject& args) -> QJsonObject {
+        const QFileInfo info(args["path"].toString());
+        const QString path = info.canonicalFilePath();
+        if (path.isEmpty() || !guard || !isAttachedPath(guard, path))
+            return toolError("path is not an attachment", {{"path", args["path"].toString()}});
+        QJsonObject resolved = args;
+        resolved["path"] = path;
+        return info.isDir() ? listDirectoryWork(resolved) : readTextFileWork(resolved);
     });
 }
 
@@ -896,6 +969,9 @@ void BuiltinTools::registerTool(Client* client, BuiltinTool tool,
     case BuiltinTool::RepeatingTask:
         registerRepeatingTask(client, context.chat);
         break;
+    case BuiltinTool::FileAttachments:
+        registerFileAttachments(client);
+        break;
     }
 }
 
@@ -924,6 +1000,7 @@ QString BuiltinTools::toolName(BuiltinTool tool)
     case BuiltinTool::WriteTextFile:   return QStringLiteral("write_text_file");
     // Registers cancel_repeating_task and list_repeating_tasks as well.
     case BuiltinTool::RepeatingTask:   return QStringLiteral("start_repeating_task");
+    case BuiltinTool::FileAttachments: return QStringLiteral("read_attachment");
     }
     return QString();
 }
@@ -943,7 +1020,20 @@ QList<BuiltinTool> BuiltinTools::allTools()
             BuiltinTool::ListDirectory,
             BuiltinTool::ReadTextFile,
             BuiltinTool::WriteTextFile,
-            BuiltinTool::RepeatingTask};
+            BuiltinTool::RepeatingTask,
+            BuiltinTool::FileAttachments};
+}
+
+void BuiltinTools::allowAttachedPath(Client* client, const QString& path)
+{
+    const QString canonical = QFileInfo(path).canonicalFilePath();
+    if (!client || canonical.isEmpty())
+        return;
+    QStringList granted = client->property(kAttachedPathsProperty).toStringList();
+    if (!granted.contains(canonical)) {
+        granted.append(canonical);
+        client->setProperty(kAttachedPathsProperty, granted);
+    }
 }
 
 } // namespace QtLLM

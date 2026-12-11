@@ -21,6 +21,10 @@
 #include <QDateTime>
 #include <QPainter>
 #include <QPainterPath>
+#include <QDir>
+#include <QFileIconProvider>
+#include <QFileInfo>
+#include "BuiltinTools.h"
 #include "Client.h"
 #include "TranslationsInternal.h"
 
@@ -41,13 +45,13 @@ namespace QtLLM
         std::function<void()> onSubmit;
         // Returns true when Esc meant something (an edit was cancelled).
         std::function<bool()> onEscape;
-        // Returns true when it took pictures out of pasted / dropped data.
+        // Returns true when it took pictures / files out of pasted / dropped data.
         std::function<bool(const QMimeData*)> onPictures;
 
     protected:
         bool canInsertFromMimeData(const QMimeData* source) const override
         {
-            return source->hasImage() || QTextEdit::canInsertFromMimeData(source);
+            return source->hasImage() || source->hasUrls() || QTextEdit::canInsertFromMimeData(source);
         }
         void insertFromMimeData(const QMimeData* source) override
         {
@@ -71,6 +75,62 @@ namespace QtLLM
             QTextEdit::keyPressEvent(event);
         }
     };
+
+    struct Attachment
+    {
+        QString kind;   // "file" | "folder"
+        QString path;
+    };
+
+    // Removes the <attachment .../> lines submitPrompt appends from `text`
+    // and returns them.
+    static QList<Attachment> takeAttachmentTags(QString& text)
+    {
+        static const QRegularExpression tagRx(
+            QStringLiteral("\\n?<attachment kind=\"(file|folder)\" path=\"([^\"]*)\"/>"));
+        QList<Attachment> attachments;
+        QRegularExpressionMatchIterator it = tagRx.globalMatch(text);
+        while (it.hasNext()) {
+            const QRegularExpressionMatch match = it.next();
+            QString path = match.captured(2);
+            path.replace(QLatin1String("&quot;"), QLatin1String("\"")).replace(QLatin1String("&amp;"), QLatin1String("&"));
+            attachments.append({match.captured(1), path});
+        }
+        if (!attachments.isEmpty())
+            text = text.remove(tagRx).trimmed();
+        return attachments;
+    }
+
+    // Icon + file name, the full path as tooltip.
+    static QWidget* createAttachmentChip(const QString& kind, const QString& path, QWidget* parent)
+    {
+        auto* chip = new QFrame(parent);
+        chip->setObjectName("qtllm_attachmentChip");
+        chip->setFrameShape(QFrame::StyledPanel);
+        chip->setToolTip(QDir::toNativeSeparators(path));
+        auto* layout = new QHBoxLayout(chip);
+        layout->setContentsMargins(4, 2, 4, 2);
+        layout->setSpacing(4);
+
+        // A loaded conversation may name paths that are gone by now.
+        const QFileInfo info(path);
+        QFileIconProvider provider;
+        const QIcon icon = info.exists()
+            ? provider.icon(info)
+            : provider.icon(kind == QLatin1String("folder") ? QFileIconProvider::Folder : QFileIconProvider::File);
+        auto* iconLabel = new QLabel(chip);
+        iconLabel->setPixmap(icon.pixmap(16, 16));
+        layout->addWidget(iconLabel);
+        layout->addWidget(new QLabel(info.fileName().isEmpty() ? path : info.fileName(), chip));
+        return chip;
+    }
+
+    // The text label of a bubble; chips hold labels of their own.
+    static QLabel* bubbleLabel(QWidget* bubble)
+    {
+        QLabel* label = bubble->findChild<QLabel*>(QStringLiteral("qtllm_bubbleLabel"));
+        return label ? label : bubble->findChild<QLabel*>();
+    }
 
     // "287k" for 287431; small counts as they are.
     static QString humanTokenCount(int tokens)
@@ -259,7 +319,7 @@ namespace QtLLM
         inputField->setAcceptRichText(false);
         inputField->onSubmit = [this]() { onSendClicked(); };
         inputField->onEscape = [this]() { return cancelEditLast(); };
-        inputField->onPictures = [this](const QMimeData* data) { return takePictures(data); };
+        inputField->onPictures = [this](const QMimeData* data) { return takeAttachments(data); };
         m_inputField = inputField;
 
         // Pictures waiting to go out with the next message.
@@ -376,7 +436,25 @@ namespace QtLLM
 
     void ChatDockWidget::addUserMessage(const QString& message)
     {
-        QWidget* bubble = createMessageBubble(message, true);
+        QString text = message;
+        const QList<Attachment> attachments = takeAttachmentTags(text);
+        QWidget* bubble = createMessageBubble(text, true);
+        if (!attachments.isEmpty()) {
+            // Chips above the label, inside the bubble's container, so that
+            // regenerate / edit remove them together with it.
+            auto* layout = static_cast<QBoxLayout*>(bubble->layout());
+            QLabel* label = bubbleLabel(bubble);
+            layout->removeWidget(label);
+            auto* chips = new QHBoxLayout();
+            chips->addStretch();
+            for (const Attachment& attachment : attachments)
+                chips->addWidget(createAttachmentChip(attachment.kind, attachment.path, bubble));
+            auto* column = new QVBoxLayout();
+            column->setSpacing(0);
+            column->addLayout(chips);
+            column->addWidget(label, 0, Qt::AlignRight);
+            layout->addLayout(column);
+        }
         m_messagesLayout->insertWidget(m_messagesLayout->count() - 1, bubble);
         m_userBubbles.append(bubble);
         m_reasoningLabel = nullptr;
@@ -594,7 +672,7 @@ namespace QtLLM
                 continue;
             if (item->widget()->property("qtllm_interview").toBool())
                 continue;  // interview cards manage their own labels
-            QLabel* label = item->widget()->findChild<QLabel*>();
+            QLabel* label = bubbleLabel(item->widget());
             if (label) {
                 QFont f = label->font();
                 f.setPointSize(scaledPt);
@@ -897,7 +975,7 @@ namespace QtLLM
     bool ChatDockWidget::submitPrompt(const QString& text)
     {
         QString trimmed = text.trimmed();
-        if (trimmed.isEmpty() && m_pendingImages.isEmpty())
+        if (trimmed.isEmpty() && m_pendingImages.isEmpty() && m_pendingFiles.isEmpty())
             return false;
 
         if (m_isLoading) {
@@ -927,6 +1005,22 @@ namespace QtLLM
             else
                 emit imagesSubmitted(m_pendingImages);
             m_pendingImages.clear();
+            updateAttachRow();
+        }
+        if (!m_pendingFiles.isEmpty()) {
+            if (trimmed.isEmpty())
+                trimmed = shown = QStringLiteral("See the attached files.");
+            QString tags;
+            for (const QString& path : m_pendingFiles) {
+                BuiltinTools::allowAttachedPath(m_client, path);
+                QString escaped = path;
+                escaped.replace(QLatin1Char('&'), QLatin1String("&amp;")).replace(QLatin1Char('"'), QLatin1String("&quot;"));
+                tags += QStringLiteral("\n<attachment kind=\"%1\" path=\"%2\"/>")
+                            .arg(QFileInfo(path).isDir() ? QStringLiteral("folder") : QStringLiteral("file"), escaped);
+            }
+            trimmed += tags;
+            shown += tags;
+            m_pendingFiles.clear();
             updateAttachRow();
         }
 
@@ -963,23 +1057,49 @@ namespace QtLLM
         updateAttachRow();
     }
 
-    bool ChatDockWidget::takePictures(const QMimeData* data)
+    void ChatDockWidget::attachFiles(const QStringList& paths)
     {
-        if (!m_imageInput)
-            return false;
-        QList<QImage> images;
-        if (data->hasImage()) {
-            images.append(qvariant_cast<QImage>(data->imageData()));
-        } else {
-            for (const QUrl& url : data->urls()) {
-                const QImage image(url.toLocalFile());   // null for anything that is not a picture
-                if (!image.isNull())
-                    images.append(image);
-            }
+        if (!m_client || !m_client->isToolEnabled(BuiltinTools::toolName(BuiltinTool::FileAttachments))) {
+            setStatusText(tr("File attachments are not enabled."));
+            return;
         }
-        if (images.isEmpty())
-            return false;
-        attachImages(images);
+        for (const QString& path : paths) {
+            const QFileInfo info(path);
+            const QString absolute = QDir::fromNativeSeparators(info.absoluteFilePath());
+            if (info.exists() && !m_pendingFiles.contains(absolute))
+                m_pendingFiles.append(absolute);
+        }
+        updateAttachRow();
+    }
+
+    bool ChatDockWidget::takeAttachments(const QMimeData* data)
+    {
+        if (data->hasImage()) {
+            if (!m_imageInput)
+                return false;
+            attachImages({qvariant_cast<QImage>(data->imageData())});
+            return true;
+        }
+        QList<QImage> images;
+        QStringList files;
+        for (const QUrl& url : data->urls()) {
+            if (!url.isLocalFile())
+                continue;
+            const QString path = url.toLocalFile();
+            // Null for anything that is not a picture, folders included.
+            const QImage image = m_imageInput ? QImage(path) : QImage();
+            if (!image.isNull())
+                images.append(image);
+            else
+                files.append(path);
+        }
+        if (!images.isEmpty())
+            attachImages(images);
+        // Without the tool the drop falls back to inserting the URLs as text.
+        if (files.isEmpty() || !m_client
+            || !m_client->isToolEnabled(BuiltinTools::toolName(BuiltinTool::FileAttachments)))
+            return !images.isEmpty();
+        attachFiles(files);
         return true;
     }
 
@@ -1007,18 +1127,22 @@ namespace QtLLM
             thumb->setToolTip(QString("%1 x %2").arg(image.width()).arg(image.height()));
             layout->addWidget(thumb);
         }
+        for (const QString& path : m_pendingFiles)
+            layout->addWidget(createAttachmentChip(QFileInfo(path).isDir() ? QStringLiteral("folder") : QStringLiteral("file"),
+                                                   path, m_attachRow));
         auto* remove = new QToolButton(m_attachRow);
         remove->setText(QString::fromUtf8("\xc3\x97"));
         remove->setObjectName("qtllm_attachClear");
-        remove->setToolTip(tr("Remove the attached pictures"));
+        remove->setToolTip(tr("Remove the attachments"));
         connect(remove, &QToolButton::clicked, this, [this]() {
             m_pendingImages.clear();
+            m_pendingFiles.clear();
             // Not under the button that is being clicked.
             QTimer::singleShot(0, this, [this]() { updateAttachRow(); });
         });
         layout->addWidget(remove);
         static_cast<QHBoxLayout*>(layout)->addStretch();
-        m_attachRow->setVisible(!m_pendingImages.isEmpty());
+        m_attachRow->setVisible(!m_pendingImages.isEmpty() || !m_pendingFiles.isEmpty());
     }
 
     // ------------------------------------------------------------ regenerate, edit, load
@@ -1108,6 +1232,12 @@ namespace QtLLM
         }
         m_editingLast = true;
         m_editLastButton->setChecked(true);
+        // The paths were granted when the prompt was first sent.
+        for (const Attachment& attachment : takeAttachmentTags(prompt)) {
+            if (!m_pendingFiles.contains(attachment.path))
+                m_pendingFiles.append(attachment.path);
+        }
+        updateAttachRow();
         setInputText(prompt);
         m_inputField->setFocus();
     }
@@ -1124,6 +1254,8 @@ namespace QtLLM
         }
         m_editHidden.clear();
         m_inputField->clear();
+        m_pendingFiles.clear();
+        updateAttachRow();
         scrollToBottom();
         return true;
     }
@@ -1273,7 +1405,7 @@ namespace QtLLM
                 continue;
             if (item->widget()->property("qtllm_interview").toBool())
                 continue;  // interview cards manage their own labels
-            QLabel* label = item->widget()->findChild<QLabel*>();
+            QLabel* label = bubbleLabel(item->widget());
             if (label)
                 label->setMaximumWidth(availableWidth);
         }
@@ -1415,6 +1547,7 @@ namespace QtLLM
         layout->setContentsMargins(0, 0, 0, 0);
 
         QLabel* label = new QLabel();
+        label->setObjectName("qtllm_bubbleLabel");
         label->setWordWrap(true);
         label->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::LinksAccessibleByMouse);
         label->setOpenExternalLinks(true);

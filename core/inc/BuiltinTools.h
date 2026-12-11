@@ -34,6 +34,9 @@ enum class BuiltinTool
                       // cancel_repeating_task / list_repeating_tasks —
                       // periodic messages into the chat/status line, purely
                       // local (no tokens); needs Context::chat
+    FileAttachments,  // registers read_attachment, which reads files and
+                      // folders the user dropped into the ChatDockWidget;
+                      // no consent dialog
 };
 
 // Registrar for the built-in tools:
@@ -88,6 +91,12 @@ public:
     // All enum values, in declaration order. Basis for settings UIs that
     // offer every built-in tool as a checkbox.
     static QList<BuiltinTool> allTools();
+
+    // Grants read_attachment access to `path` (a file, or a folder with
+    // everything inside it). Missing paths are ignored. The ChatDockWidget
+    // calls this for files the user attached; tags in message text never
+    // grant anything.
+    static void allowAttachedPath(Client* client, const QString& path);
 
 private:
     BuiltinTools() = delete;

@@ -6,6 +6,11 @@
 #include <QEventLoop>
 #include <QTimer>
 #include <functional>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QTemporaryDir>
 #ifdef UNITTEST_GUI_ENABLED
 #include "FakeApi.h"
 #include <QAbstractButton>
@@ -14,6 +19,7 @@
 #include <QDir>
 #include <QEvent>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QMessageBox>
 #include <QPointer>
@@ -39,6 +45,11 @@ public:
         ADD_TEST(TST_BuiltinTools::testNullClientSafe);
         ADD_TEST(TST_BuiltinTools::testRepeatingTaskRegistersThree);
         ADD_TEST(TST_BuiltinTools::testCancelHookOnPlainCallTool);
+        ADD_TEST(TST_BuiltinTools::testAttachmentGrantedFileReads);
+        ADD_TEST(TST_BuiltinTools::testAttachmentGrantedFolderListsAndReads);
+        ADD_TEST(TST_BuiltinTools::testAttachmentUngrantedFileRefused);
+        ADD_TEST(TST_BuiltinTools::testAttachmentPrefixAndDotDotRefused);
+        ADD_TEST(TST_BuiltinTools::testAttachmentDisabledTool);
 #ifdef UNITTEST_GUI_ENABLED
         ADD_TEST(TST_BuiltinTools::testMessageBoxAnswersWhenClosed);
         ADD_TEST(TST_BuiltinTools::testConsentDeclineKeepsResult);
@@ -243,6 +254,134 @@ private:
         TEST_COMPARE(orphanedCalls, 1);                // the client's destruction dropped it
         TEST_ASSERT(orphaned.isFinished());
         orphaned.finish(QtLLM::toolOk());              // harmless after the client is gone
+    }
+
+    static void writeFile(const QString& path, const QByteArray& content)
+    {
+        QDir().mkpath(QFileInfo(path).absolutePath());
+        QFile file(path);
+        file.open(QIODevice::WriteOnly);
+        file.write(content);
+    }
+
+    static QJsonObject readAttachment(QtLLM::Client& client, const QJsonObject& args)
+    {
+        QJsonObject result;
+        client.callTool("read_attachment", args, [&](const QJsonObject& r) { result = r; });
+        spinUntil([&]() { return !result.isEmpty(); });
+        return result;
+    }
+
+    TEST_FUNCTION(testAttachmentGrantedFileReads)
+    {
+        TEST_START;
+
+        QTemporaryDir tmp;
+        TEST_ASSERT(tmp.isValid());
+        const QString path = tmp.path() + "/note.txt";
+        writeFile(path, "hello attachment");
+
+        QtLLM::Client client("fake_key");
+        QtLLM::BuiltinTools::registerTool(&client, QtLLM::BuiltinTool::FileAttachments);
+        QtLLM::BuiltinTools::allowAttachedPath(&client, path);
+
+        const QJsonObject result = readAttachment(client, {{"path", path}});
+        TEST_COMPARE(result["status"].toString(), QString("ok"));
+        TEST_COMPARE(result["content"].toString(), QString("hello attachment"));
+        TEST_ASSERT(!result["truncated"].toBool());
+    }
+
+    TEST_FUNCTION(testAttachmentGrantedFolderListsAndReads)
+    {
+        TEST_START;
+
+        QTemporaryDir tmp;
+        TEST_ASSERT(tmp.isValid());
+        const QString folder = tmp.path() + "/docs";
+        writeFile(folder + "/a.txt", "alpha");
+        writeFile(folder + "/b.txt", "beta");
+
+        QtLLM::Client client("fake_key");
+        QtLLM::BuiltinTools::registerTool(&client, QtLLM::BuiltinTool::FileAttachments);
+        QtLLM::BuiltinTools::allowAttachedPath(&client, folder);
+
+        const QJsonObject listing = readAttachment(client, {{"path", folder}});
+        TEST_COMPARE(listing["status"].toString(), QString("ok"));
+        TEST_COMPARE(listing["total"].toInt(), 2);
+        const QJsonArray entries = listing["entries"].toArray();
+        TEST_COMPARE(entries.size(), 2);
+        TEST_COMPARE(entries[0].toObject()["name"].toString(), QString("a.txt"));
+
+        const QJsonObject file = readAttachment(client, {{"path", folder + "/b.txt"}});
+        TEST_COMPARE(file["status"].toString(), QString("ok"));
+        TEST_COMPARE(file["content"].toString(), QString("beta"));
+    }
+
+    TEST_FUNCTION(testAttachmentUngrantedFileRefused)
+    {
+        TEST_START;
+
+        QTemporaryDir tmp;
+        TEST_ASSERT(tmp.isValid());
+        const QString granted = tmp.path() + "/granted.txt";
+        const QString other = tmp.path() + "/other.txt";
+        writeFile(granted, "ok");
+        writeFile(other, "secret");
+
+        QtLLM::Client client("fake_key");
+        QtLLM::BuiltinTools::registerTool(&client, QtLLM::BuiltinTool::FileAttachments);
+        QtLLM::BuiltinTools::allowAttachedPath(&client, granted);
+
+        const QJsonObject result = readAttachment(client, {{"path", other}});
+        TEST_COMPARE(result["status"].toString(), QString("error"));
+        TEST_COMPARE(result["message"].toString(), QString("path is not an attachment"));
+        TEST_ASSERT(!result.contains("content"));
+    }
+
+    // A plain string prefix check would let "<tmp>/ab" pass as inside "<tmp>/a",
+    // and an uncanonicalized path would let ".." climb out of the grant.
+    TEST_FUNCTION(testAttachmentPrefixAndDotDotRefused)
+    {
+        TEST_START;
+
+        QTemporaryDir tmp;
+        TEST_ASSERT(tmp.isValid());
+        writeFile(tmp.path() + "/a/inside.txt", "in");
+        writeFile(tmp.path() + "/ab/x.txt", "sibling");
+        writeFile(tmp.path() + "/secret.txt", "secret");
+
+        QtLLM::Client client("fake_key");
+        QtLLM::BuiltinTools::registerTool(&client, QtLLM::BuiltinTool::FileAttachments);
+        QtLLM::BuiltinTools::allowAttachedPath(&client, tmp.path() + "/a");
+
+        const QJsonObject sibling = readAttachment(client, {{"path", tmp.path() + "/ab/x.txt"}});
+        TEST_COMPARE(sibling["status"].toString(), QString("error"));
+        TEST_COMPARE(sibling["message"].toString(), QString("path is not an attachment"));
+
+        const QJsonObject escaped = readAttachment(client, {{"path", tmp.path() + "/a/../secret.txt"}});
+        TEST_COMPARE(escaped["status"].toString(), QString("error"));
+        TEST_COMPARE(escaped["message"].toString(), QString("path is not an attachment"));
+        TEST_ASSERT(!escaped.contains("content"));
+    }
+
+    TEST_FUNCTION(testAttachmentDisabledTool)
+    {
+        TEST_START;
+
+        QTemporaryDir tmp;
+        TEST_ASSERT(tmp.isValid());
+        const QString path = tmp.path() + "/note.txt";
+        writeFile(path, "hello");
+
+        QtLLM::Client client("fake_key");
+        QtLLM::BuiltinTools::registerTool(&client, QtLLM::BuiltinTool::FileAttachments);
+        QtLLM::BuiltinTools::allowAttachedPath(&client, path);
+        client.setToolEnabled("read_attachment", false);
+
+        const QJsonObject result = readAttachment(client, {{"path", path}});
+        TEST_COMPARE(result["status"].toString(), QString("error"));
+        TEST_COMPARE(result["message"].toString(), QString("tool is disabled"));
+        TEST_ASSERT(!result.contains("content"));
     }
 
 #ifdef UNITTEST_GUI_ENABLED

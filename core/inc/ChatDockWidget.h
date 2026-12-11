@@ -120,6 +120,12 @@ namespace QtLLM
         bool imageInputEnabled() const { return m_imageInput; }
         // The same from code, e.g. a screenshot the application offers.
         void attachImages(const QList<QImage>& images);
+        // Files and folders for the next message (dropping or pasting them
+        // into the input field does the same). Only works while the bound
+        // client has read_attachment (BuiltinTool::FileAttachments) enabled.
+        // Sending grants the model read access to them and appends an
+        // <attachment kind="file|folder" path="..."/> line per path.
+        void attachFiles(const QStringList& paths);
 
         // "Regenerate" (ask the last prompt again) and "Edit" (take the last
         // prompt back into the input field). Regenerate removes the last
@@ -203,7 +209,8 @@ namespace QtLLM
         QString assistantHtml(const QString& text) const;
         void renderStreamingBubble();
         void finishStreamingBubble();
-        bool takePictures(const QMimeData* data);
+        // Pictures and files out of pasted / dropped data; false if none.
+        bool takeAttachments(const QMimeData* data);
         void updateAttachRow();
         // Removes the bubbles of the last exchange; false when there is none.
         bool removeLastExchangeBubbles();
@@ -218,6 +225,7 @@ namespace QtLLM
         QPushButton* m_editLastButton = nullptr;
         QPushButton* m_loadButton = nullptr;
         QList<QImage> m_pendingImages;
+        QStringList m_pendingFiles;   // absolute, '/' separators
         QList<QPointer<QWidget>> m_userBubbles;   // in order; for regenerate / edit
         bool m_imageInput = false;
         bool m_regenerate = false;
