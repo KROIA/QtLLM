@@ -208,7 +208,8 @@ private:
         int otherFetched = 0;
         QObject::connect(&other, &QtLLM::Client::modelsAvailable, [&](const QStringList&) { ++otherFetched; });
         other.fetchAvailableModels();
-        TEST_ASSERT(spinUntil([&]() { return otherFetched > 0; }));
+        // A refused connection takes ~2 s on Windows, much longer on a loaded machine (QL-76).
+        TEST_ASSERT(spinUntil([&]() { return otherFetched > 0; }, 30000));
         TEST_ASSERT(!other.isAvailable());
     }
 
