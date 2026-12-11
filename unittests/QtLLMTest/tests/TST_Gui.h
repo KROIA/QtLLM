@@ -170,7 +170,10 @@ private:
         TEST_ASSERT(dlg.isVisible());
         TEST_ASSERT(UnitTest::Gui::type(prompt, " Very."));
         TEST_ASSERT(UnitTest::Gui::click(find<QPushButton>("qtllm_applyButton", &dlg)));
-        TEST_ASSERT(client.exportConversation()["systemPrompt"].toString().endsWith("Very."));
+        // Compared with the field, not a fixed tail: the dialog is a real active
+        // window, so a stray real keystroke may land in the field while the test runs.
+        TEST_COMPARE(client.exportConversation()["systemPrompt"].toString(), dlg.systemPrompt());
+        TEST_ASSERT(dlg.systemPrompt().contains("Very."));
         TEST_ASSERT(dlg.isVisible());
         TEST_ASSERT(UnitTest::Gui::click(find<QPushButton>("qtllm_cancelButton", &dlg)));
         TEST_ASSERT(UnitTest::Gui::waitForClosed(&dlg));
@@ -178,13 +181,15 @@ private:
         // Modal too, Apply leaves it open; "Apply and close" applies and
         // accepts it.
         dlg.open();
+        TEST_ASSERT(UnitTest::Gui::showAndWait(&dlg));   // waits for the platform window
         TEST_ASSERT(UnitTest::Gui::click(find<QPushButton>("qtllm_applyButton", &dlg)));
         TEST_ASSERT(dlg.isVisible());
         TEST_ASSERT(UnitTest::Gui::type(prompt, " Now."));
         TEST_ASSERT(UnitTest::Gui::click(find<QPushButton>("qtllm_applyCloseButton", &dlg)));
         TEST_ASSERT(UnitTest::Gui::waitForClosed(&dlg));
         TEST_COMPARE(dlg.result(), int(QDialog::Accepted));
-        TEST_ASSERT(client.exportConversation()["systemPrompt"].toString().endsWith("Now."));
+        TEST_COMPARE(client.exportConversation()["systemPrompt"].toString(), dlg.systemPrompt());
+        TEST_ASSERT(dlg.systemPrompt().contains("Now."));
     }
 
     TEST_FUNCTION(testSettingsToolsTabTogglesTool)
