@@ -1,3 +1,4 @@
+#include "qtllm_miniz_prefix.h"   // QtLLM: private symbol names (QL-70)
 #ifndef MINIZ_EXPORT
 #define MINIZ_EXPORT
 #endif
