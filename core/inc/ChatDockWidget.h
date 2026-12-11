@@ -126,6 +126,10 @@ namespace QtLLM
         // Sending grants the model read access to them and appends an
         // <attachment kind="file|folder" path="..."/> line per path.
         void attachFiles(const QStringList& paths);
+        // A file the assistant created (BuiltinTool::FileOutput): an
+        // assistant-side row with its preview chip and a "Save as..." button
+        // that copies it where the user chooses.
+        void addOutputFile(const QString& path);
 
         // "Regenerate" (ask the last prompt again) and "Edit" (take the last
         // prompt back into the input field). Regenerate removes the last

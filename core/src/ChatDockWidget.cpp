@@ -201,6 +201,8 @@ namespace QtLLM
     // The text label of a bubble; chips hold labels of their own.
     static QLabel* bubbleLabel(QWidget* bubble)
     {
+        if (bubble->property("qtllm_outputFile").toBool())
+            return nullptr;   // only a chip, no text to size
         QLabel* label = bubble->findChild<QLabel*>(QStringLiteral("qtllm_bubbleLabel"));
         return label ? label : bubble->findChild<QLabel*>();
     }
@@ -1128,6 +1130,35 @@ namespace QtLLM
                 m_pendingImages.append(image);
         }
         updateAttachRow();
+    }
+
+    void ChatDockWidget::addOutputFile(const QString& path)
+    {
+        auto* row = new QWidget();
+        row->setProperty("qtllm_outputFile", true);
+        auto* layout = new QHBoxLayout(row);
+        layout->setContentsMargins(4, 4, 4, 4);
+        layout->addWidget(createAttachmentChip(QStringLiteral("file"), path, row));
+
+        auto* save = new QToolButton(row);
+        save->setObjectName("qtllm_outputSave");
+        save->setIcon(style()->standardIcon(QStyle::SP_DialogSaveButton));
+        save->setToolTip(tr("Save as…"));
+        connect(save, &QToolButton::clicked, this, [this, path]() {
+            const QString target = QFileDialog::getSaveFileName(this, tr("Save file"), QFileInfo(path).fileName());
+            if (target.isEmpty())
+                return;
+            // QFile::copy does not overwrite; the dialog already asked.
+            if (QFile::exists(target))
+                QFile::remove(target);
+            if (!QFile::copy(path, target))
+                setStatusText(tr("Could not save %1.").arg(QDir::toNativeSeparators(target)));
+        });
+        layout->addWidget(save, 0, Qt::AlignBottom);
+        layout->addStretch();
+
+        m_messagesLayout->insertWidget(m_messagesLayout->count() - 1, row);
+        scrollToBottom();
     }
 
     void ChatDockWidget::attachFiles(const QStringList& paths)

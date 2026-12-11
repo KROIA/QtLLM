@@ -52,7 +52,12 @@ public:
         ADD_TEST(TST_BuiltinTools::testAttachmentUngrantedFileRefused);
         ADD_TEST(TST_BuiltinTools::testAttachmentPrefixAndDotDotRefused);
         ADD_TEST(TST_BuiltinTools::testAttachmentDisabledTool);
+        ADD_TEST(TST_BuiltinTools::testOutputFileWithoutChatFails);
 #ifdef UNITTEST_GUI_ENABLED
+        ADD_TEST(TST_BuiltinTools::testOutputFileTextWritten);
+        ADD_TEST(TST_BuiltinTools::testOutputFileNameStripped);
+        ADD_TEST(TST_BuiltinTools::testOutputFileBase64Png);
+        ADD_TEST(TST_BuiltinTools::testOutputFileReadableAsAttachment);
         ADD_TEST(TST_BuiltinTools::testMessageBoxAnswersWhenClosed);
         ADD_TEST(TST_BuiltinTools::testConsentDeclineKeepsResult);
         ADD_TEST(TST_BuiltinTools::testCancelClosesDialog);
@@ -408,7 +413,116 @@ private:
         TEST_ASSERT(!result.contains("content"));
     }
 
+    static QJsonObject createOutputFile(QtLLM::Client& client, const QJsonObject& args)
+    {
+        QJsonObject result;
+        client.callTool("create_output_file", args, [&](const QJsonObject& r) { result = r; });
+        spinUntil([&]() { return !result.isEmpty(); });
+        return result;
+    }
+
+    TEST_FUNCTION(testOutputFileWithoutChatFails)
+    {
+        TEST_START;
+
+        QtLLM::Client client("fake_key");
+        QtLLM::BuiltinTools::registerTool(&client, QtLLM::BuiltinTool::FileOutput);
+
+        const QJsonObject result = createOutputFile(client, {{"name", "a.txt"}, {"content", "x"}});
+        TEST_COMPARE(result["status"].toString(), QString("error"));
+        TEST_ASSERT(!result.contains("path"));
+    }
+
 #ifdef UNITTEST_GUI_ENABLED
+
+    static QByteArray fileBytes(const QString& path)
+    {
+        QFile file(path);
+        file.open(QIODevice::ReadOnly);
+        return file.readAll();
+    }
+
+    TEST_FUNCTION(testOutputFileTextWritten)
+    {
+        TEST_START;
+
+        QtLLM::ChatDockWidget chat;
+        QtLLM::Client client("fake_key");
+        QtLLM::BuiltinTools::registerTool(&client, QtLLM::BuiltinTool::FileOutput, {&chat});
+
+        const QJsonObject result = createOutputFile(client, {{"name", "notes.txt"}, {"content", "line one\nline two"}});
+        TEST_COMPARE(result["status"].toString(), QString("ok"));
+        const QString path = result["path"].toString();
+        TEST_COMPARE(QFileInfo(path).fileName(), QString("notes.txt"));
+        TEST_COMPARE(fileBytes(path), QByteArray("line one\nline two"));
+        TEST_COMPARE(result["size"].toInt(), 17);
+        // The chat shows it with a Save button.
+        TEST_ASSERT(chat.findChild<QWidget*>("qtllm_outputSave") != nullptr);
+    }
+
+    TEST_FUNCTION(testOutputFileNameStripped)
+    {
+        TEST_START;
+
+        QtLLM::ChatDockWidget chat;
+        QtLLM::Client client("fake_key");
+        QtLLM::BuiltinTools::registerTool(&client, QtLLM::BuiltinTool::FileOutput, {&chat});
+
+        const QJsonObject first = createOutputFile(client, {{"name", "notes.txt"}, {"content", "a"}});
+        const QJsonObject evil = createOutputFile(client, {{"name", "../../evil.txt"}, {"content", "b"}});
+        TEST_COMPARE(evil["status"].toString(), QString("ok"));
+        const QFileInfo info(evil["path"].toString());
+        TEST_COMPARE(info.fileName(), QString("evil.txt"));
+        TEST_ASSERT(info.exists());
+        // Inside the output folder: a numbered sibling of the first file's folder.
+        const QDir root = QFileInfo(QFileInfo(first["path"].toString()).absolutePath()).absoluteDir();
+        TEST_COMPARE(QFileInfo(info.absolutePath()).absoluteDir().canonicalPath(), root.canonicalPath());
+
+        const QJsonObject dots = createOutputFile(client, {{"name", ".."}, {"content", "c"}});
+        TEST_COMPARE(QFileInfo(dots["path"].toString()).fileName(), QString("output.txt"));
+    }
+
+    TEST_FUNCTION(testOutputFileBase64Png)
+    {
+        TEST_START;
+
+        QTemporaryDir tmp;
+        TEST_ASSERT(tmp.isValid());
+        QImage picture(6, 3, QImage::Format_RGB32);
+        picture.fill(Qt::blue);
+        TEST_ASSERT(picture.save(tmp.path() + "/p.png"));
+        const QByteArray png = fileBytes(tmp.path() + "/p.png");
+
+        QtLLM::ChatDockWidget chat;
+        QtLLM::Client client("fake_key");
+        QtLLM::BuiltinTools::registerTool(&client, QtLLM::BuiltinTool::FileOutput, {&chat});
+
+        const QJsonObject result = createOutputFile(client,
+            {{"name", "pic.png"}, {"content", QString::fromLatin1(png.toBase64())}, {"encoding", "base64"}});
+        TEST_COMPARE(result["status"].toString(), QString("ok"));
+        TEST_COMPARE(fileBytes(result["path"].toString()), png);
+
+        const QJsonObject bad = createOutputFile(client,
+            {{"name", "x.bin"}, {"content", "a"}, {"encoding", "rot13"}});
+        TEST_COMPARE(bad["status"].toString(), QString("error"));
+    }
+
+    TEST_FUNCTION(testOutputFileReadableAsAttachment)
+    {
+        TEST_START;
+
+        QtLLM::ChatDockWidget chat;
+        QtLLM::Client client("fake_key");
+        QtLLM::BuiltinTools::registerTools(&client,
+            {QtLLM::BuiltinTool::FileOutput, QtLLM::BuiltinTool::FileAttachments}, {&chat});
+
+        const QJsonObject created = createOutputFile(client, {{"name", "data.csv"}, {"content", "a,b\n1,2"}});
+        TEST_COMPARE(created["status"].toString(), QString("ok"));
+
+        const QJsonObject read = readAttachment(client, {{"path", created["path"].toString()}});
+        TEST_COMPARE(read["status"].toString(), QString("ok"));
+        TEST_COMPARE(read["content"].toString(), QString("a,b\n1,2"));
+    }
 
     // Deepest event-loop level seen while spinning for a moment. spinUntil()
     // checks its condition outside its loop as well, hence the maximum.

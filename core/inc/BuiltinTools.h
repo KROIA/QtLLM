@@ -37,6 +37,9 @@ enum class BuiltinTool
     FileAttachments,  // registers read_attachment, which reads files and
                       // folders the user dropped into the ChatDockWidget;
                       // no consent dialog
+    FileOutput,       // registers create_output_file: the model creates a file
+                      // (temporary folder) that shows up in the chat with a
+                      // preview and a Save button; needs Context::chat
 };
 
 // Registrar for the built-in tools:

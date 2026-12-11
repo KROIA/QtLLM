@@ -857,7 +857,9 @@ void ChatWindow::registerTools()
           // chat/status output without token cost.
           QtLLM::BuiltinTool::RepeatingTask,
           // read_attachment: files and folders dropped into the chat input.
-          QtLLM::BuiltinTool::FileAttachments },
+          QtLLM::BuiltinTool::FileAttachments,
+          // create_output_file: files the model creates, with a Save button in the chat.
+          QtLLM::BuiltinTool::FileOutput },
         { m_chatDock, this });
 
     // Lets the assistant look at this window, operate it and point things out
