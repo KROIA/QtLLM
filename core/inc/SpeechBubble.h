@@ -97,7 +97,9 @@ protected:
 private:
     void init(QWidget* window, const QString& text, const QString& title, int number, Placement placement);
     void updateContent();
-    QRect placeBox(const QSize& size, const QRect& area) const;
+    // `fit` (optional): 2 clear of everything, 1 only over other bubbles,
+    // 0 over other targets, -1 nothing fitted (clamped).
+    QRect placeBox(const QSize& size, const QRect& area, int* fit = nullptr) const;
     QRect windowArea() const;
     QPoint computeTip(const QRect& box) const;
     QRect viewArea() const;

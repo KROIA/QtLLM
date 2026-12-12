@@ -349,11 +349,21 @@ void SpeechBubble::reposition()
         }
         else
         {
-            m_box = placeBox(m_box.size(), viewArea());
+            int fit = 2;
+            m_box = placeBox(m_box.size(), viewArea(), &fit);
             m_inContent = viewArea().contains(m_box);
-            // Too big for its view: it floats.
-            if (!m_inContent)
-                m_box = placeBox(m_box.size(), area);
+            // Too big for its view, or only room over other bubbles or targets
+            // (a short strip, #32): it floats when the window has a better place.
+            if (!m_inContent || fit < 2)
+            {
+                int floatFit = 2;
+                const QRect floating = placeBox(m_box.size(), area, &floatFit);
+                if (!m_inContent || floatFit > fit)
+                {
+                    m_box = floating;
+                    m_inContent = false;
+                }
+            }
         }
         // Inside the content the tail may end on a cut part, which the mask hides.
         m_tipArea = m_inContent ? m_anchorRect : (m_anchorRect & m_viewClip);
@@ -480,8 +490,10 @@ QRect SpeechBubble::windowArea() const
     return m_window ? m_window->rect().adjusted(kMargin, kMargin, -kMargin, -kMargin) : QRect();
 }
 
-QRect SpeechBubble::placeBox(const QSize& size, const QRect& area) const
+QRect SpeechBubble::placeBox(const QSize& size, const QRect& area, int* fit) const
 {
+    if (fit)
+        *fit = 2;
     QWidget* window = parentWidget();
     const QRect t = m_anchorRect;
     auto candidate = [&](Placement placement) {
@@ -531,19 +543,48 @@ QRect SpeechBubble::placeBox(const QSize& size, const QRect& area) const
 
     // Ideally clear of everything; failing that, never over another bubble's
     // target; failing that, at least inside the window and off our own target.
+    // Then below or above the bubbles already in the way (neighbouring targets
+    // too close for side-by-side boxes, #32).
+    auto stacked = [&](Placement placement) {
+        QRect box = candidate(placement);
+        for (int guard = 0; guard <= otherBoxes.size(); ++guard)
+        {
+            bool moved = false;
+            for (const QRect& r : otherBoxes)
+            {
+                if (!box.intersects(r))
+                    continue;
+                if (placement == Placement::Below)
+                    box.moveTop(r.bottom() + 1 + kGap);
+                else
+                    box.moveBottom(r.top() - 1 - kGap);
+                moved = true;
+            }
+            if (!moved)
+                break;
+        }
+        return box;
+    };
     const Placement order[] = { Placement::Right, Placement::Below, Placement::Left, Placement::Above };
     for (int strictness = 2; strictness >= 0; --strictness)
     {
+        QList<QRect> boxes;
         for (Placement placement : order)
+            boxes << candidate(placement);
+        boxes << stacked(Placement::Below) << stacked(Placement::Above);
+        for (const QRect& box : boxes)
         {
-            const QRect box = candidate(placement);
             if (!area.contains(box) || box.intersects(t)
                 || (strictness >= 1 && overlaps(box, otherTargets))
                 || (strictness >= 2 && overlaps(box, otherBoxes)))
                 continue;
+            if (fit)
+                *fit = strictness;
             return box;
         }
     }
+    if (fit)
+        *fit = -1;
     return clampInto(candidate(Placement::Right), area);
 }
 

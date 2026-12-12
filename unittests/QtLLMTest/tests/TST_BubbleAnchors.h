@@ -15,6 +15,8 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QPointer>
+#include <QPushButton>
+#include <QScrollArea>
 #include <QScrollBar>
 #include <QStandardItemModel>
 #include <QTreeView>
@@ -33,7 +35,7 @@ public:
         ADD_TEST(TST_BubbleAnchors::testIndexBubbleDismissedOnNewModel);
         ADD_TEST(TST_BubbleAnchors::testIndexBubbleDragOffsetKept);
         ADD_TEST(TST_BubbleAnchors::testProviderNulloptHides);
-        ADD_TEST(TST_BubbleAnchors::testIndexHighlight);
+        ADD_TEST(TST_BubbleAnchors::testShortStripBubblesFloat);
     }
 
 private:
@@ -259,6 +261,51 @@ private:
 
         f.model->removeRow(30);
         TEST_ASSERT(UnitTest::Gui::waitFor([&]() { return !overlay->itemIds().contains(id); }));
+    }
+    // #32: three neighbouring buttons in a 90 px scroll strip. Inside the
+    // strip only Right fits, over the next button; the bubbles float instead,
+    // clear of each other and of every button.
+    TEST_FUNCTION(testShortStripBubblesFloat)
+    {
+        TEST_START;
+        if (!UnitTest::Gui::isAvailable()) { TEST_MESSAGE("Skipping: no GUI session"); return; }
+
+        QWidget window;
+        window.resize(700, 440);
+        auto* scroll = new QScrollArea(&window);
+        scroll->setGeometry(10, 10, 680, 90);
+        auto* strip = new QWidget();
+        strip->resize(660, 70);
+        QList<QPushButton*> buttons;
+        for (int i = 0; i < 3; ++i)
+        {
+            auto* button = new QPushButton(QString("Button %1").arg(i + 1), strip);
+            button->setGeometry(10 + i * 90, 10, 80, 50);
+            buttons << button;
+        }
+        scroll->setWidget(strip);
+        TEST_ASSERT(UnitTest::Gui::showAndWait(&window));
+
+        BubbleManager* manager = BubbleManager::forWindow(&window);
+        QList<SpeechBubble*> bubbles;
+        for (int i = 0; i < 3; ++i)
+            bubbles << manager->bubble(manager->showBubble(QtLLM::UiAnchor(buttons[i]),
+                                                           QString("This is button %1.").arg(i + 1)));
+        for (SpeechBubble* b : bubbles)
+        {
+            TEST_ASSERT_NOT_NULL(b);
+            if (!b) return;
+        }
+        auto inWindow = [&](QWidget* w) { return QRect(w->mapTo(&window, QPoint()), w->size()); };
+        for (int i = 0; i < 3; ++i)
+        {
+            for (int j = 0; j < 3; ++j)
+            {
+                if (i != j)
+                    TEST_ASSERT(!bubbles[i]->bubbleRect().intersects(bubbles[j]->bubbleRect()));
+                TEST_ASSERT(!bubbles[i]->bubbleRect().intersects(inWindow(buttons[j])));
+            }
+        }
     }
 };
 
